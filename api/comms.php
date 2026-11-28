@@ -1,0 +1,65 @@
+<?php
+declare(strict_types=1);
+define('KLIO_ACCESS', true);
+require __DIR__.'/access.php';
+header('Content-Type: application/json; charset=UTF-8');
+header('Cache-Control: no-store');
+function reply($value, $status=200) {
+    http_response_code($status);
+    echo json_encode($value, JSON_UNESCAPED_UNICODE);
+    exit;
+}
+$me=ka_token($_SERVER['HTTP_X_TOKEN'] ?? '');
+if (!$me) reply(['error'=>'Требуется вход'],401);
+$id=$me['id'];
+$contacts=ka_transaction(false,function($state) use ($me) {
+    $out=[];
+    foreach ($state['users'] as $u) {
+        if (!$u['active'] || $u['id']===$me['id']) continue;
+        if ($me['role']==='employee' && $u['role']==='employee') continue;
+        $out[$u['id']]=['id'=>$u['id'],'name'=>$u['name']];
+    }
+    return $out;
+});
+try {
+    // Keep conversations outside the document root, separate for each site.
+    $dir=dirname(__DIR__,2).'/.clio-comms';
+    if (!is_dir($dir) && !mkdir($dir,0700) && !is_dir($dir)) throw new RuntimeException();
+    $db=new PDO('sqlite:'.$dir.'/messages.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+    $db->exec('PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, sender TEXT, dest TEXT, kind TEXT, payload TEXT, ts INTEGER); CREATE INDEX IF NOT EXISTS inbox ON events(dest,id); CREATE TABLE IF NOT EXISTS phones(uid TEXT PRIMARY KEY, number TEXT)');
+    if ($_SERVER['REQUEST_METHOD']==='GET') {
+        foreach ($db->query('SELECT uid,number FROM phones') as $p)
+            if (isset($contacts[$p['uid']])) $contacts[$p['uid']]['phone']=$p['number'];
+        $initial=!isset($_GET['after']);
+        $sql='SELECT id,sender,dest,kind,payload,ts FROM events WHERE (sender=? OR dest=?) AND (kind="message" OR ts>?) ';
+        $sql.=$initial?'ORDER BY id DESC LIMIT 100':'AND id>? ORDER BY id LIMIT 100';
+        $params=[$id,$id,time()-75];
+        if (!$initial) $params[]=max(0,(int)$_GET['after']);
+        $q=$db->prepare($sql); $q->execute($params); $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+        $ice=[['urls'=>'stun:stun.l.google.com:19302']];
+        if (getenv('KLIO_TURN_URL') && getenv('KLIO_TURN_SECRET')) {
+            $user=(time()+3600).':'.$id;
+            $ice[]=['urls'=>getenv('KLIO_TURN_URL'),'username'=>$user,'credential'=>base64_encode(hash_hmac('sha1',$user,getenv('KLIO_TURN_SECRET'),true))];
+        }
+        reply(['me'=>$id,'contacts'=>array_values($contacts),'events'=>$initial?array_reverse($rows):$rows,'ice'=>$ice]);
+    }
+    if ($_SERVER['REQUEST_METHOD']!=='POST') reply(['error'=>'Метод'],405);
+    $raw=file_get_contents('php://input',false,null,0,65537);
+    if (strlen($raw)>65536) reply(['error'=>'Слишком большой запрос'],413);
+    $b=json_decode($raw,true); $kind=$b['kind']??''; $data=$b['data']??null;
+    if ($kind==='phone') {
+        if (!is_string($data) || !preg_match('/^\+?[0-9]{7,15}$/D',$data)) reply(['error'=>'Проверьте номер телефона'],400);
+        $db->prepare('INSERT OR REPLACE INTO phones VALUES(?,?)')->execute([$id,$data]); reply(['ok'=>true]);
+    }
+    $dest=$b['to']??''; if (!isset($contacts[$dest])) reply(['error'=>'Контакт недоступен'],403);
+    if ($kind==='message') {
+        if (!is_string($data) || trim($data)==='' || strlen($data)>8000) reply(['error'=>'Проверьте текст'],400);
+    } else {
+        if (!in_array($kind,['offer','answer','ice','end'],true) || !is_array($data) || !preg_match('/^[0-9a-f-]{36}$/D',$data['call']??'')) reply(['error'=>'Некорректный вызов'],400);
+        if (in_array($kind,['offer','answer'],true) && !is_string($data['sdp']??null)) reply(['error'=>'Некорректный SDP'],400);
+        if ($kind==='ice' && !is_array($data['candidate']??null)) reply(['error'=>'Некорректный ICE'],400);
+        $db->prepare("DELETE FROM events WHERE kind!='message' AND ts<?")->execute([time()-90]);
+    }
+    $db->prepare('INSERT INTO events(sender,dest,kind,payload,ts) VALUES(?,?,?,?,?)')->execute([$id,$dest,$kind,json_encode($data),time()]);
+    reply(['ok'=>true]);
+} catch(Throwable $e) {reply(['error'=>'Сервис связи недоступен'],503);}

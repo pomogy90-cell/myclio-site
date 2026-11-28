@@ -13,7 +13,7 @@ function matches(category,s){
 }
 function refresh(){
  if(pending)return pending;
- pending=fetch('https://myclio.ru/api/masters.php',{cache:'no-store'}).then(function(r){if(!r.ok)throw Error('catalog');return r.json();}).then(function(j){if(!j.ok||!Array.isArray(j.services)||!Array.isArray(j.masters))throw Error('catalog');data=j;return true;}).catch(function(){data={services:[],masters:[]};return false;}).finally(function(){pending=null;});return pending;
+ pending=fetch('/api/masters.php',{cache:'no-store'}).then(function(r){if(!r.ok)throw Error('catalog');return r.json();}).then(function(j){if(!j.ok||!Array.isArray(j.services)||!Array.isArray(j.masters))throw Error('catalog');data=j;return true;}).catch(function(){data={services:[],masters:[]};return false;}).finally(function(){pending=null;});return pending;
 }
 function rows(category,id){return data.services.filter(function(s){return matches(category,s)&&(!id||data.masters.some(function(m){return m.id===id&&m.services.some(function(x){return x.dir===s.dir&&x.name===s.name;});}));});}
 function masters(category,row){return data.masters.filter(function(m){return m.services.some(function(s){return row?s.dir===row.dir&&s.name===row.name:matches(category,s);});});}

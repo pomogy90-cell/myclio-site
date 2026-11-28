@@ -81,6 +81,7 @@ function fcm_broadcast($ev){
     foreach ($devices as $fcm => $info) {
         try{$u=ka_token_hash($info['token_hash']??'');}catch(Throwable $e){continue;}
         if(!$u||$u['id']!==($info['uid']??'')||!in_array($u['role'],['owner','administrator'],true))continue;
+        if(($ev['obj']??'')==='access'&&$u['role']!=='owner')continue;
         $msg['message']['token'] = $fcm;
         $r = fcm_http_post($url, json_encode($msg, JSON_UNESCAPED_UNICODE),
             ['Authorization: Bearer ' . $acc, 'Content-Type: application/json; charset=utf-8']);

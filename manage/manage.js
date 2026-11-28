@@ -199,24 +199,6 @@ function renderLogin(err){
   document.getElementById('mngGo').onclick = go;
   document.getElementById('mngName').onkeydown = function(e){ if (e.key === 'Enter') go(); };
 }
-function askName(){
-  /* админка: имя спрашиваем один раз, привязываем к токену */
-  var nm = '';
-  try { nm = localStorage.getItem('klio_manage_name') || ''; } catch(e){}
-  if (nm) { S.name = nm; api(null, {action:'bind', name:nm}).then(boot).catch(function(){ boot(); }); return; }
-  root.innerHTML =
-    '<div class="mng-login"><div class="logo">КЛИО</div><div class="sub">Как вас подписывать в истории действий?</div>' +
-    '<label class="mng-lbl">Ваше имя</label>' +
-    '<input class="mng-inp" type="text" id="mngName2" maxlength="40" placeholder="Например: Мария">' +
-    '<button class="mng-btn gold" id="mngGo2" style="width:100%;margin-top:20px;padding:13px">Сохранить и войти</button></div>';
-  document.getElementById('mngGo2').onclick = function(){
-    var name = document.getElementById('mngName2').value.trim();
-    if (!name) return;
-    S.name = name;
-    try { localStorage.setItem('klio_manage_name', name); } catch(e){}
-    api(null, {action:'bind', name:name}).then(boot).catch(function(){ boot(); });
-  };
-}
 function doLogout(silent){
   if (!silent && S.token) api(null, {action:'logout'}).catch(function(){});
   S.token = null;

@@ -790,7 +790,7 @@ if ($action === 'events') {
     $since = (int)($_GET['since'] ?? 0);
     $buf = jread($F_EV, ['seq'=>0, 'items'=>[]]);
     $items = [];
-    foreach (($buf['items'] ?? []) as $ev) if ((int)($ev['seq'] ?? 0) > $since) $items[] = $ev;
+    foreach (($buf['items'] ?? []) as $ev) if ((int)($ev['seq'] ?? 0) > $since && ($me['role']==='owner'||($ev['obj']??'')!=='access')) $items[] = $ev;
     out(['ok'=>true, 'seq'=>(int)($buf['seq'] ?? 0), 'items'=>$items]);
 }
 
@@ -818,6 +818,7 @@ if ($action === 'history') {
         for ($i = count($lines) - 1; $i >= 0 && count($rows) < $limit; $i--) {
             $ev = json_decode($lines[$i], true);
             if (!is_array($ev)) continue;
+            if ($me['role']!=='owner'&&($ev['obj']??'')==='access') continue;
             $t = (int)($ev['t'] ?? 0);
             if ($from && $t < $from) continue;
             if ($to && $t > $to) continue;

@@ -7,7 +7,7 @@ function ka_transaction($write,$fn){
  $fp=fopen($lock,'c+b');if(!$fp)throw new RuntimeException('Access lock unavailable');
  try{
   if(!flock($fp,$write?LOCK_EX:LOCK_SH))throw new RuntimeException('Access lock failed');
-  $s=['users'=>[],'tokens'=>[]];
+  $s=['users'=>[],'tokens'=>[],'audit'=>[]];
   if(is_file($path)){$s=json_decode((string)file_get_contents($path),true);if(!is_array($s)||!is_array($s['users']??null)||!is_array($s['tokens']??null))throw new RuntimeException('Access state invalid');}
   $result=$fn($s);
   if($write){
@@ -29,7 +29,7 @@ function ka_bootstrap($login,$password,$name){
  $login=ka_login_name($login);$hash=ka_password($password);$name=ka_name($name);
  return ka_transaction(true,function(&$s)use($login,$hash,$name){
   if($s['users'])throw new InvalidArgumentException('Первичная настройка уже выполнена.');
-  $id=bin2hex(random_bytes(16));$u=['id'=>$id,'login'=>$login,'name'=>$name,'role'=>'owner','active'=>true,'rev'=>1,'master_id'=>'','hash'=>$hash];$s['users'][$id]=$u;return ka_public($u);
+  $id=bin2hex(random_bytes(16));$u=['id'=>$id,'login'=>$login,'name'=>$name,'role'=>'owner','active'=>true,'rev'=>1,'master_id'=>'','hash'=>$hash];$s['users'][$id]=$u;$s['audit'][]=['t'=>time(),'actor'=>$id,'target'=>$id,'action'=>'bootstrap'];return ka_public($u);
  });
 }
 function ka_allowed($role,$action){
@@ -61,7 +61,7 @@ function ka_create($actor,$input){
  return ka_transaction(true,function(&$s)use($actor,$login,$hash,$name,$role,$master){
   ka_owner_check($s,$actor);
   foreach($s['users'] as $u){if($u['login']===$login)throw new InvalidArgumentException('Логин уже занят.');if($master!==''&&$u['master_id']===$master&&$u['active'])throw new InvalidArgumentException('Мастер уже привязан.');}
-  $id=bin2hex(random_bytes(16));$u=['id'=>$id,'login'=>$login,'name'=>$name,'role'=>$role,'active'=>true,'rev'=>1,'master_id'=>$master,'hash'=>$hash];$s['users'][$id]=$u;return ka_public($u);
+  $id=bin2hex(random_bytes(16));$u=['id'=>$id,'login'=>$login,'name'=>$name,'role'=>$role,'active'=>true,'rev'=>1,'master_id'=>$master,'hash'=>$hash];$s['users'][$id]=$u;$s['audit'][]=['t'=>time(),'actor'=>$actor['id'],'target'=>$id,'action'=>'create'];return ka_public($u);
  });
 }
 function ka_update($actor,$id,$input){
@@ -73,7 +73,7 @@ function ka_update($actor,$id,$input){
    if(!empty($input['active'])&&$u['master_id']!=='')foreach($s['users'] as $other)if($other['id']!==$id&&$other['active']&&$other['master_id']===$u['master_id'])throw new InvalidArgumentException('Мастер уже привязан.');
    $u['active']=!empty($input['active']);
   }
-  $u['rev']++;$s['users'][$id]=$u;foreach($s['tokens'] as $k=>$t)if($t['uid']===$id)unset($s['tokens'][$k]);return ka_public($u);
+  $u['rev']++;$s['users'][$id]=$u;$s['audit'][]=['t'=>time(),'actor'=>$actor['id'],'target'=>$id,'action'=>'update','active'=>$u['active'],'password_reset'=>isset($input['password'])&&$input['password']!==''];foreach($s['tokens'] as $k=>$t)if($t['uid']===$id)unset($s['tokens'][$k]);return ka_public($u);
  });
 }
 function ka_employee_items($u,$book){

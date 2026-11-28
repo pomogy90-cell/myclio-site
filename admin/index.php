@@ -3,6 +3,7 @@
    Данные лежат в api/data (веб-доступ туда закрыт .htaccess). */
 
 $DATA_DIR = dirname(__DIR__) . '/api/data';
+define('KLIO_ACCESS',true);require_once dirname(__DIR__).'/api/access.php';
 $API_DIR  = dirname(__DIR__) . '/api';
 $F_ADMIN  = $DATA_DIR . '/admin.json';
 $F_LEADS  = $DATA_DIR . '/leads.jsonl';
@@ -132,7 +133,9 @@ function csrf_check(){
     if (($_POST['csrf'] ?? '') !== ($_SESSION['csrf'] ?? '_')) { http_response_code(403); exit('CSRF'); }
 }
 function flash($msg, $ok = true){ $_SESSION['flash'] = [$msg, $ok]; }
-function is_auth(){ return !empty($_SESSION['auth']); }
+function panel_user(){ try { return ka_user($_SESSION['uid']??'',$_SESSION['rev']??0); } catch(Throwable $e){ return null; } }
+function is_auth(){ $u=panel_user();return $u&&in_array($u['role'],['owner','administrator'],true); }
+function panel_owner(){ $u=panel_user();return $u&&$u['role']==='owner'; }
 function client_ip(){ return $_SERVER['REMOTE_ADDR'] ?? 'unknown'; }
 function safe_back($b){
     $b = (string)$b;
@@ -177,60 +180,25 @@ function load_leads(){
 }
 function lead_status($id, $map){ return $map[$id]['s'] ?? 'new'; }
 
-/* ---------- конфиг админа ---------- */
-$admin = jread($F_ADMIN, ['password_hash'=>'','setup_token'=>'']);
-$need_setup = empty($admin['password_hash']);
-
-/* ---------- POST-действия ---------- */
-$action = $_POST['action'] ?? '';
-
-if ($action === 'setup' && $need_setup) {
+/* Legacy password and setup routes deliberately disabled; provision owner over CLI. */
+$admin=[];$need_setup=false;
+$action=$_POST['action']??'';
+if($action==='login'){
     csrf_check();
-    if (throttle_blocked()) { flash('Слишком много попыток. Подождите 15 минут.', false); }
-    else {
-        $tok = trim((string)($_POST['token'] ?? ''));
-        $p1  = (string)($_POST['p1'] ?? '');
-        $p2  = (string)($_POST['p2'] ?? '');
-        if (!hash_equals((string)($admin['setup_token'] ?? ''), $tok)) { throttle_fail(); flash('Неверный код настройки.', false); }
-        elseif (strlen($p1) < 8) { flash('Пароль должен быть не короче 8 символов.', false); }
-        elseif ($p1 !== $p2) { flash('Пароли не совпадают.', false); }
-        else {
-            $admin['password_hash'] = password_hash($p1, PASSWORD_DEFAULT);
-            unset($admin['setup_token']);
-            jwrite($F_ADMIN, $admin);
-            throttle_clear();
-            session_regenerate_id(true);
-            $_SESSION['auth'] = true;
-            flash('Пароль создан. Добро пожаловать в админку!');
-            header('Location: index.php'); exit;
+    if(throttle_blocked())flash('Слишком много попыток. Подождите 15 минут.',false);
+    else{
+        $u=ka_auth($_POST['login']??null,$_POST['password']??null);
+        if($u&&in_array($u['role'],['owner','administrator'],true)){
+            throttle_clear();session_regenerate_id(true);$_SESSION=['uid'=>$u['id'],'rev'=>$u['rev'],'auth'=>true];header('Location: index.php');exit;
         }
+        throttle_fail();flash('Неверные данные или нет доступа.',false);
     }
-    header('Location: index.php'); exit;
+    header('Location: index.php');exit;
 }
-
-if ($action === 'login' && !$need_setup) {
-    csrf_check();
-    if (throttle_blocked()) { flash('Слишком много попыток. Подождите 15 минут.', false); }
-    else {
-        $p = (string)($_POST['password'] ?? '');
-        if (password_verify($p, (string)$admin['password_hash'])) {
-            throttle_clear();
-            session_regenerate_id(true);
-            $_SESSION['auth'] = true;
-            header('Location: index.php'); exit;
-        }
-        throttle_fail();
-        flash('Неверный пароль.', false);
-    }
-    header('Location: index.php'); exit;
+if($action==='logout'){
+    csrf_check();if(!empty($_SESSION['crm_token']))ka_logout(hash('sha256',$_SESSION['crm_token']));
+    $_SESSION=[];session_destroy();header('Location: index.php');exit;
 }
-
-if ($action === 'logout') {
-    $_SESSION = [];
-    session_destroy();
-    header('Location: index.php'); exit;
-}
-
 /* действия ниже — только для авторизованных */
 if (is_auth() && !$need_setup && $action !== '') {
     csrf_check();
@@ -487,19 +455,29 @@ if (is_auth() && !$need_setup && $action !== '') {
         header('Location: index.php?p=cards'); exit;
     }
 
-    if ($action === 'password') {
-        $old = (string)($_POST['old'] ?? '');
-        $p1  = (string)($_POST['p1'] ?? '');
-        $p2  = (string)($_POST['p2'] ?? '');
-        if (!password_verify($old, (string)$admin['password_hash'])) flash('Текущий пароль неверен.', false);
-        elseif (strlen($p1) < 8) flash('Новый пароль должен быть не короче 8 символов.', false);
-        elseif ($p1 !== $p2) flash('Новые пароли не совпадают.', false);
-        else {
-            $admin['password_hash'] = password_hash($p1, PASSWORD_DEFAULT);
-            jwrite($F_ADMIN, $admin);
-            flash('Пароль изменён.');
-        }
-        header('Location: index.php?p=password'); exit;
+    if ($action === 'password' || $action === 'access_create' || $action === 'access_update') {
+        if(!panel_owner()){http_response_code(403);exit('Недостаточно прав.');}
+        $me=panel_user();
+        try{
+            if($action==='password'){
+                $old=ka_auth($me['login'],$_POST['old']??null);
+                if(!$old||($_POST['p1']??'')!==($_POST['p2']??''))throw new InvalidArgumentException('Проверьте текущий пароль и подтверждение.');
+                $u=ka_update($me,$me['id'],['password'=>$_POST['p1']??'']);$_SESSION['rev']=$u['rev'];unset($_SESSION['crm_token']);
+            }elseif($action==='access_create'){
+                $role=$_POST['role']??'';
+                if($role==='employee'){
+                    $meta=jread($DATA_DIR.'/manage-meta.json',[]);$found=false;foreach(($meta['master_profiles']??[]) as $m)if(!empty($m['active'])&&($m['id']??null)===($_POST['master_id']??''))$found=true;
+                    if(!$found)throw new InvalidArgumentException('Сначала настройте мастер-профиль с уникальным ID.');
+                }
+                ka_create($me,$_POST);
+            }else{
+                $input=[];if(isset($_POST['password'])&&$_POST['password']!=='')$input['password']=$_POST['password'];
+                if(isset($_POST['active']))$input['active']=$_POST['active']==='1';
+                ka_update($me,(string)($_POST['id']??''),$input);
+            }
+            flash('Доступ сохранён.');
+        }catch(InvalidArgumentException $e){flash($e->getMessage(),false);}
+        header('Location: index.php?p='.($action==='password'?'password':'users'));exit;
     }
 }
 
@@ -645,7 +623,8 @@ function login_view($need_setup, $f){
              '<button class="btn" style="width:100%;margin-top:18px">Создать пароль и войти</button>';
     } else {
         echo '<input type="hidden" name="action" value="login">',
-             '<label>Пароль</label><input type="password" name="password" required autofocus autocomplete="current-password">',
+             '<label>Логин</label><input type="text" name="login" required autofocus autocomplete="username">',
+             '<label>Пароль</label><input type="password" name="password" required autocomplete="current-password">',
              '<button class="btn" style="width:100%;margin-top:18px">Войти</button>';
     }
     echo '</form></div></body></html>';
@@ -658,13 +637,15 @@ if (!is_auth()) login_view(false, $flash);
 
 $nav = ['dashboard'=>'Главная','salon'=>'Салон','leads'=>'Заявки','content'=>'Рейтинг и цены','cards'=>'Фото категорий','gcal'=>'DIKIDI','password'=>'Пароль'];
 $navIc = ['dashboard'=>'⌂','salon'=>'📅','leads'=>'🔔','content'=>'★','cards'=>'🖼','gcal'=>'🔗','password'=>'🔑'];
+if(panel_owner()){ $nav['users']='Пользователи и доступы';$navIc['users']='👥'; }else{unset($nav['password']);}
+if(in_array($page,['password','users'],true)&&!panel_owner()){http_response_code(403);exit('Недостаточно прав.');}
 if (!isset($nav[$page])) $page = 'dashboard';
 head_html($nav[$page]);
 echo '<div class="wrap"><aside class="side">',
      '<div><div class="logo">КЛИО</div><div class="sub">панель управления</div></div>',
      '<button id="sideTgl" type="button" title="Свернуть / развернуть меню">☰</button>';
 foreach ($nav as $k => $v) echo '<a class="nav' . ($page === $k ? ' on' : '') . '" href="index.php?p=' . $k . '" title="' . e($v) . '"><span class="ic">' . $navIc[$k] . '</span><span class="lbl">' . e($v) . '</span></a>';
-echo '<div class="out"><form method="post"><input type="hidden" name="action" value="logout"><button>Выйти</button></form></div>',
+echo '<div class="out"><form method="post">';csrf_field();echo '<input type="hidden" name="action" value="logout"><button>Выйти</button></form></div>',
      '</aside><main class="main">';
 if ($flash) echo '<div class="flash ' . ($flash[1] ? 'ok' : 'err') . '">' . e($flash[0]) . '</div>';
 
@@ -925,21 +906,16 @@ if ($page === 'cards') {
 
 /* ================= САЛОН (календарь, записи, баланс) ================= */
 if ($page === 'salon') {
-    /* выдаём модулю персональный токен на 12 часов */
-    $F_TOKENS = $DATA_DIR . '/manage-tokens.json';
-    $tokens = jread($F_TOKENS, []);
-    $nowT = time();
-    foreach ($tokens as $k => $v) if (($v['exp'] ?? 0) < $nowT) unset($tokens[$k]);
-    $tok = bin2hex(random_bytes(20));
-    $tokens[$tok] = ['name'=>'', 'exp'=>$nowT + 12*3600, 'src'=>'panel'];
-    jwrite($F_TOKENS, $tokens);
+    $u=panel_user();$tok=$_SESSION['crm_token']??'';
+    $current=ka_token($tok);
+    if(!$current||$current['id']!==$u['id']){$tok=ka_issue($u,'panel',12*3600);$_SESSION['crm_token']=$tok;}
     echo '<style>.main{max-width:100%}</style>',
          '<h1>Управление салоном<small>Календарь записей, расчёты, баланс — всё синхронизировано с приложением команды</small></h1>',
          '<div id="klioManage" data-token="' . e($tok) . '"></div>',
          '<link rel="stylesheet" href="/manage/manage.css?v=13">',
          '<link rel="stylesheet" href="/manage/finance.css?v=1">',
          '<script src="/manage/finance.js?v=2"></script>',
-         '<script src="/manage/manage.js?v=finance-1"></script>';
+         '<script src="/manage/manage.js?v=access-1"></script>';
 }
 
 /* ================= ИНТЕГРАЦИЯ DIKIDI → Google Calendar → CRM (ТЗ №4, §8) ================= */
@@ -1055,12 +1031,27 @@ if ($page === 'gcal') {
     }
 }
 
+/* Owner-only user administration */
+if ($page==='users' && panel_owner()){
+    $me=panel_user();$users=ka_list($me);$meta=jread($DATA_DIR.'/manage-meta.json',[]);
+    echo '<h1>Пользователи и доступы</h1><div class="panel"><h2>Создать аккаунт</h2><form method="post">';csrf_field();
+    echo '<input type="hidden" name="action" value="access_create"><label>Имя</label><input name="name" required maxlength="80"><label>Логин</label><input name="login" required autocomplete="off"><label>Пароль (12–72 байта)</label><input type="password" name="password" required minlength="12" autocomplete="new-password"><label>Роль</label><select name="role"><option value="administrator">Администратор</option><option value="employee">Сотрудник</option></select><label>Профиль мастера (для сотрудника)</label><select name="master_id"><option value="">Не выбран</option>';
+    foreach(($meta['master_profiles']??[]) as $m)if(!empty($m['active'])&&!empty($m['id']))echo '<option value="'.e($m['id']).'">'.e($m['name']).'</option>';
+    echo '</select><button class="btn" style="margin-top:12px">Создать</button></form></div>';
+    foreach($users as $u){
+        echo '<div class="panel"><h2>'.e($u['name']).'</h2><p>'.e($u['login']).' · '.e(['owner'=>'Владелец','administrator'=>'Администратор','employee'=>'Сотрудник'][$u['role']]).' · '.($u['active']?'Активен':'Заблокирован').'</p>';
+        if($u['role']!=='owner'){
+            echo '<form method="post">';csrf_field();echo '<input type="hidden" name="action" value="access_update"><input type="hidden" name="id" value="'.e($u['id']).'"><label>Новый пароль (оставить пустым для блокировки/разблокировки)</label><input type="password" name="password" minlength="12" autocomplete="new-password"><label>Доступ</label><select name="active"><option value="1"'.($u['active']?' selected':'').'>Активен</option><option value="0"'.(!$u['active']?' selected':'').'>Заблокирован</option></select><button class="btn" style="margin-top:12px">Сохранить / завершить сеансы</button></form>';
+        }
+        echo '</div>';
+    }
+}
 /* ================= ПАРОЛЬ ================= */
 if ($page === 'password') {
     echo '<h1>Смена пароля</h1><div class="panel" style="max-width:460px"><form method="post">'; csrf_field();
     echo '<input type="hidden" name="action" value="password">',
          '<label>Текущий пароль</label><input type="password" name="old" required autocomplete="current-password">',
-         '<label>Новый пароль (от 8 символов)</label><input type="password" name="p1" required autocomplete="new-password">',
+         '<label>Новый пароль (от 12 символов)</label><input type="password" name="p1" required autocomplete="new-password">',
          '<label>Новый пароль ещё раз</label><input type="password" name="p2" required autocomplete="new-password">',
          '<button class="btn" style="margin-top:16px">Сменить пароль</button></form></div>';
 }

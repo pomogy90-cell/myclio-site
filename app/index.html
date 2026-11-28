@@ -183,7 +183,7 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', function(){ navigator.serviceWorker.register('sw.js').catch(function(){}); });
 }
 </script>
-</head>
+<link rel="stylesheet" href="/app/profile.css"><script src="/app/photo.js"></script></head>
 <body>
 
 <div class="shell">
@@ -436,7 +436,7 @@ function chipsHTML(sel){return ALL.map(n=>`<button class="chip${n===sel?' on':''
 function detailFor(mSel){return $(mSel.replace('Masters','Detail'));}
 function mastersHTML(svc,sel,row){
  const items=[{id:'',name:svc==='Солярий'?'Без мастера':'Любой мастер'},...KlioBooking.masters(svc,row)];
- return items.map(m=>'<button type="button" class="mchip'+(m.id===sel?' on':'')+'" data-id="'+escBooking(m.id)+'" data-m="'+escBooking(m.name)+'"><span class="ma">'+(m.id?escBooking(m.name[0]):'★')+'</span><span>'+escBooking(m.name)+'</span></button>').join('');
+ return items.map(m=>'<button type="button" class="mchip'+(m.id===sel?' on':'')+'" data-id="'+escBooking(m.id)+'" data-m="'+escBooking(m.name)+'"><span class="ma">'+(m.id?escBooking(m.name[0]):'★')+'</span><span>'+escBooking(m.name)+'</span></button>'+(m.id?KlioPhoto.card(m.name,m.id):'')).join('');
 }
 function selService(boxSel,mSel,name,preserve=false){
  $$(boxSel+' .chip').forEach(c=>c.classList.toggle('on',c.dataset.n===name));

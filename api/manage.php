@@ -315,8 +315,9 @@ if ($action === 'save_meta') {
                     $v=['dir'=>$c['dir'],'name'=>$c['name']]; if (!in_array($v,$services,true)) $services[]=$v; break;
                 }
             }
-            if ($enabled && !$services) out(['ok'=>false,'err'=>'Назначьте услуги мастеру «'.$name.'» или отключите его.'],400);
-            $profiles[]=['id'=>$id,'name'=>$name,'active'=>$enabled,'configured'=>true,'services'=>$services];
+            $legacy=klio_find_master($old,'',$id); $unassigned=$legacy && empty($legacy['configured']) && !$services;
+            if ($enabled && !$services && !$unassigned) out(['ok'=>false,'err'=>'Назначьте услуги мастеру «'.$name.'» или отключите его.'],400);
+            $profiles[]=['id'=>$id,'name'=>$name,'active'=>$enabled,'configured'=>!$unassigned,'services'=>$services];
             $names[]=$name; $ids[]=$id; if ($enabled) $active[]=$name;
         }
         foreach ($old as $o) if (!in_array($o['id'],$ids,true)) out(['ok'=>false,'err'=>'Существующего специалиста можно отключить, но не удалять.'],400);

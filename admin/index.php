@@ -635,8 +635,8 @@ function login_view($need_setup, $f){
 if ($need_setup) login_view(true, $flash);
 if (!is_auth()) login_view(false, $flash);
 
-$nav = ['dashboard'=>'Главная','salon'=>'Салон','leads'=>'Заявки','content'=>'Рейтинг и цены','cards'=>'Фото категорий','gcal'=>'DIKIDI','password'=>'Пароль'];
-$navIc = ['dashboard'=>'⌂','salon'=>'📅','leads'=>'🔔','content'=>'★','cards'=>'🖼','gcal'=>'🔗','password'=>'🔑'];
+$nav = ['dashboard'=>'Главная','salon'=>'Салон','specialists'=>'Специалисты','leads'=>'Заявки','content'=>'Рейтинг и цены','cards'=>'Фото категорий','gcal'=>'DIKIDI','password'=>'Пароль'];
+$navIc = ['dashboard'=>'⌂','salon'=>'📅','specialists'=>'♙','leads'=>'🔔','content'=>'★','cards'=>'🖼','gcal'=>'🔗','password'=>'🔑'];
 if(panel_owner()){ $nav['users']='Пользователи и доступы';$navIc['users']='👥'; }else{unset($nav['password']);}
 if(in_array($page,['password','users'],true)&&!panel_owner()){http_response_code(403);exit('Недостаточно прав.');}
 if (!isset($nav[$page])) $page = 'dashboard';
@@ -905,7 +905,7 @@ if ($page === 'cards') {
 }
 
 /* ================= САЛОН (календарь, записи, баланс) ================= */
-if ($page === 'salon') {
+if ($page === 'salon' || $page === 'specialists') {
     $u=panel_user();$tok=$_SESSION['crm_token']??'';
     $current=ka_token($tok);
     if(!$current||$current['id']!==$u['id']){$tok=ka_issue($u,'panel',12*3600);$_SESSION['crm_token']=$tok;}
@@ -914,6 +914,7 @@ if ($page === 'salon') {
          '<div id="klioManage" data-token="' . e($tok) . '"></div>',
          '<link rel="stylesheet" href="/manage/manage.css?v=13">',
          '<link rel="stylesheet" href="/manage/finance.css?v=1">',
+         '<link rel="stylesheet" href="/app/profile.css"><script src="/app/photo.js"></script>',
          '<script src="/manage/finance.js?v=2"></script>',
          '<script src="/manage/manage.js?v=access-1"></script>';
 }

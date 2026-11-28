@@ -218,6 +218,7 @@ function handleDeepLink(){
   try {
     var q = new URLSearchParams(location.search);
     var open = q.get('open');
+    if(open==='specialists'||q.get('p')==='specialists'){S.view='spec';renderShell();return;}
     if (!open) return;
     if (open === 'hist') { S.view = 'hist'; renderShell(); return; }
     if (open.indexOf('lead:') === 0) {
@@ -534,7 +535,7 @@ function masterProfiles(){
 }
 function masterAllows(p,dir,names){
   if(!p.active)return false;
-  if(!p.configured)return !Array.isArray(S.meta.master_profiles);
+  if(!p.configured)return true;
   return names.length ? names.every(function(n){return p.services.some(function(x){return x.dir===dir&&x.name===n;});}) : p.services.some(function(x){return x.dir===dir;});
 }
 function svcLine(it){ return (it.services && it.services.length) ? it.services.join(' + ') : (it.service || ''); }
@@ -2357,7 +2358,8 @@ function renderNotif(){
 /* ================= СПЕЦИАЛИСТЫ ================= */
 function renderSpecs(){
   var body=document.getElementById('mngBody');
-  var draft=masterProfiles().map(function(p){return {id:p.id||'',name:p.name,active:p.active!==false,services:(p.services||[]).map(function(s){return {dir:s.dir,name:s.name};})};});
+  KlioPhoto.roster(masterProfiles());
+  var draft=masterProfiles().map(function(p){return {id:p.id||'',legacy:p.configured===false,name:p.name,active:p.active!==false,services:(p.services||[]).map(function(s){return {dir:s.dir,name:s.name};})};});
   var dirs=S.dirs.filter(function(d){return d.cat!==SOL_DIR;});
   var version=S.meta.v||0;
   body.innerHTML='<div style="max-width:680px"><p style="color:var(--mut);font-size:13px">Назначьте мастеру услуги из действующего прайса. Сайт и приложение используют этот список. Отключение не удаляет историю.</p><div id="spRows"></div><button class="mng-btn sm" id="spAdd">+ Добавить специалиста</button><div style="margin-top:18px"><button class="mng-btn gold" id="spSave">Сохранить список</button></div></div>';
@@ -2368,6 +2370,7 @@ function renderSpecs(){
     draft.forEach(function(p,i){
       var card=document.createElement('section'); card.style.cssText='border:1px solid #e4d9c8;border-radius:12px;padding:12px;margin:0 0 12px;';
       card.innerHTML='<label class="mng-lbl">Имя специалиста</label><input class="mng-inp sp-name" maxlength="40" value="'+esc(p.name)+'" placeholder="Имя специалиста"><label style="display:block;margin:10px 0"><input type="checkbox" class="sp-active" '+(p.active?'checked':'')+'> Принимает клиентов</label><div class="sp-cats"></div>'+(!p.id&&!S.meta.specialists.includes(p.name)?'<button class="mng-btn sm sp-remove">Убрать новую карточку</button>':'');
+      KlioPhoto.editor(card,p,S.token);
       card.querySelector('.sp-name').oninput=function(){p.name=this.value;};
       card.querySelector('.sp-active').onchange=function(){p.active=this.checked;};
       var remove=card.querySelector('.sp-remove'); if(remove)remove.onclick=function(){draft.splice(i,1);render();};
@@ -2388,11 +2391,15 @@ function renderSpecs(){
     });
   }
   render();
-  document.getElementById('spAdd').onclick=function(){draft.push({id:'',name:'',active:true,services:[]});render();};
+  document.getElementById('spAdd').onclick=function(){draft.push({id:'',name:'',active:true,services:[]});render();host.lastElementChild.querySelector('.sp-name').focus();};
   document.getElementById('spSave').onclick=function(){
-    if(draft.some(function(p){return !p.name.trim()||(p.active&&!p.services.length);})){toast('Укажите имя и услуги каждого активного специалиста');return;}
+    if(draft.some(function(p){return !p.name.trim()||(p.active&&!p.legacy&&!p.services.length);})){toast('Укажите имя и услуги каждого активного специалиста');return;}
     var btn=this;btn.disabled=true;
-    api(null,{action:'save_meta',meta_v:version,master_profiles:draft}).then(function(j){S.meta=j.meta;toast('Список сохранён');renderSpecs();}).catch(function(e){btn.disabled=false;toast(e.msg||'Не сохранилось');});
+    api(null,{action:'save_meta',meta_v:version,master_profiles:draft.map(({id,name,active,services})=>({id,name,active,services}))}).then(async function(j){
+      S.meta=j.meta;KlioPhoto.roster(masterProfiles());version=S.meta.v;
+      for(const row of draft){if(!row.id){row.id=masterProfiles().find(p=>p.name===row.name.trim()).id;row.newCard=true;}
+        if((row.newCard||row.cardDirty)&&row._card){const saved=await KlioPhoto.access(row.id,row._card,S.token);row._card.version=saved.version;row.newCard=false;row.cardDirty=false;}}
+      toast('Список сохранён');renderSpecs();}).catch(function(e){btn.disabled=false;toast(e.msg||'Не сохранилось');});
   };
 }
 

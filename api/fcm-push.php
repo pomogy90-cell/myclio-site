@@ -76,7 +76,11 @@ function fcm_broadcast($ev){
     ]];
     $url = 'https://fcm.googleapis.com/v1/projects/' . $c['project_id'] . '/messages:send';
     $changed = false;
+    if(!defined('KLIO_ACCESS')) define('KLIO_ACCESS',true);
+    require_once __DIR__.'/access.php';
     foreach ($devices as $fcm => $info) {
+        try{$u=ka_token_hash($info['token_hash']??'');}catch(Throwable $e){continue;}
+        if(!$u||$u['id']!==($info['uid']??'')||!in_array($u['role'],['owner','administrator'],true))continue;
         $msg['message']['token'] = $fcm;
         $r = fcm_http_post($url, json_encode($msg, JSON_UNESCAPED_UNICODE),
             ['Authorization: Bearer ' . $acc, 'Content-Type: application/json; charset=utf-8']);

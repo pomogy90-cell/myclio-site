@@ -8,7 +8,7 @@ function fin_money($v){if(!is_scalar($v)||!preg_match('/^\d{1,9}(?:\.\d{1,2})?$/
 function fin_text($v){if(!is_string($v)||trim($v)==='')throw new InvalidArgumentException('Заполните название или назначение.');return mb_substr(trim($v),0,300);}
 function fin_defaults(){
  $a=[];foreach(['cash'=>'Касса салона','qr'=>'QR (расчётный канал)','sbp'=>'СБП (расчётный канал)','term'=>'Терминал (расчётный канал)','bank'=>'Расчётный счёт'] as $k=>$n)$a[$k]=['id'=>$k,'name'=>$n,'opening'=>0];
- $c=[];foreach(['sales'=>['Прочая выручка','income'],'materials'=>['Расходные материалы','direct'],'rent'=>['Аренда','fixed'],'utilities'=>['Коммунальные платежи','fixed'],'admin'=>['Административный персонал','fixed'],'ads'=>['Реклама','variable'],'fees'=>['Комиссии','variable'],'repair'=>['Ремонт оборудования','variable'],'other'=>['Прочие расходы','variable']] as $k=>$v)$c[$k]=['id'=>$k,'name'=>$v[0],'type'=>$v[1]];
+ $c=[];foreach(['sales'=>['Прочая выручка','income'],'rental_income'=>['Аренда кабинетов и рабочих мест','income'],'materials'=>['Расходные материалы','direct'],'rent'=>['Аренда','fixed'],'utilities'=>['Коммунальные платежи','fixed'],'admin'=>['Административный персонал','fixed'],'ads'=>['Реклама','variable'],'fees'=>['Комиссии','variable'],'repair'=>['Ремонт оборудования','variable'],'other'=>['Прочие расходы','variable']] as $k=>$v)$c[$k]=['id'=>$k,'name'=>$v[0],'type'=>$v[1]];
  return ['accounts'=>$a,'categories'=>$c,'rules'=>[],'ops'=>[],'seen'=>[]];
 }
 function fin_read($fp){
@@ -50,15 +50,18 @@ function fin_project($s,$b,$cash){
   if($r>0)$rows[]=fin_row('booking:'.$id.':reward',$date,'expense',$r,$pay==='cash'?'cash':'','reward','Вознаграждение мастеру','crm',$x);
  }
  foreach(($cash['payouts']??[]) as $p)$rows[]=fin_row('cash:payout:'.($p['id']??''),fin_day($p['t']??0),($p['cat']??'cost')==='profit'?'owner_out':'expense',max(0,(int)($p['amount']??0))*100,'cash','cash_cost',(string)($p['article']??'Изъятие'),'cash');
- foreach(($cash['deposits']??[]) as $p)$rows[]=fin_row('cash:deposit:'.($p['id']??''),fin_day($p['t']??0),'owner_in',max(0,(int)($p['amount']??0))*100,'cash','capital',(string)($p['source']??'Пополнение'),'cash');
- foreach($s['ops'] as $p)$rows[]=fin_row($p['id'],$p['date'],$p['type'],$p['amount'],$p['account'],$p['category'],$p['label'],'manual',['to'=>$p['to']??'','by'=>$p['by'],'reversal_of'=>$p['reversal_of']??'']);
+ foreach(($cash['deposits']??[]) as $p){
+  $rental=($p['finance_category']??'')==='rental_income';
+  $rows[]=fin_row('cash:deposit:'.($p['id']??''),fin_day($p['t']??0),$rental?'income':'owner_in',max(0,(int)($p['amount']??0))*100,'cash',$rental?'rental_income':'capital',(string)($p['source']??'Пополнение'),'cash',['tenant'=>(string)($p['tenant']??''),'space'=>(string)($p['space']??''),'rental_period'=>(string)($p['rental_period']??'')]);
+ }
+ foreach($s['ops'] as $p)$rows[]=fin_row($p['id'],$p['date'],$p['type'],$p['amount'],$p['account'],$p['category'],$p['label'],'manual',['to'=>$p['to']??'','by'=>$p['by'],'reversal_of'=>$p['reversal_of']??'','tenant'=>$p['tenant']??'','space'=>$p['space']??'','rental_period'=>$p['rental_period']??'']);
  return $rows;
 }
 function fin_sum($s,$rows){
- $o=['income'=>0,'reward'=>0,'direct'=>0,'fixed'=>0,'variable'=>0,'tax_paid'=>0,'owner_in'=>0,'owner_out'=>0,'investment'=>0,'reward_paid'=>0,'visits'=>0,'crm_income'=>0,'pay'=>['cash'=>0,'qr'=>0,'sbp'=>0,'term'=>0,'other'=>0],'by_dir'=>[],'by_master'=>[],'categories'=>[]];
+ $o=['income'=>0,'reward'=>0,'direct'=>0,'fixed'=>0,'variable'=>0,'tax_paid'=>0,'owner_in'=>0,'owner_out'=>0,'investment'=>0,'reward_paid'=>0,'visits'=>0,'crm_income'=>0,'rental_income'=>0,'rental_by_space'=>[],'income_categories'=>[],'pay'=>['cash'=>0,'qr'=>0,'sbp'=>0,'term'=>0,'other'=>0],'by_dir'=>[],'by_master'=>[],'categories'=>[]];
  foreach($rows as $r){
   $a=$r['amount'];$type=$r['type'];$cat=$r['category'];
-  if($type==='income'){$o['income']+=$a;$p=$r['pay']??$r['account'];if(!isset($o['pay'][$p]))$p='other';$o['pay'][$p]+=$a;if($r['source']==='crm'){$o['visits']++;$o['crm_income']+=$a;}}
+  if($type==='income'){$o['income']+=$a;$o['income_categories'][$cat]=($o['income_categories'][$cat]??0)+$a;if($cat==='rental_income'){$o['rental_income']+=$a;$space=trim($r['space']??'')?:'Не указан';$o['rental_by_space'][$space]=($o['rental_by_space'][$space]??0)+$a;}$p=$r['pay']??$r['account'];if(!isset($o['pay'][$p]))$p='other';$o['pay'][$p]+=$a;if($r['source']==='crm'){$o['visits']++;$o['crm_income']+=$a;}}
   elseif($type==='expense'){$k=$cat==='reward'?'reward':($s['categories'][$cat]['type']??'variable');if(!in_array($k,['reward','direct','fixed','variable'],true))$k='variable';$o[$k]+=$a;$o['categories'][$cat]=($o['categories'][$cat]??0)+$a;}
   elseif(isset($o[$type])&&is_int($o[$type]))$o[$type]+=$a;
   foreach(['dir'=>'by_dir','master'=>'by_master'] as $f=>$t){$k=trim($r[$f]??'');if($k===''||!in_array($type,['income','expense'],true))continue;if(!isset($o[$t][$k]))$o[$t][$k]=['name'=>$k,'income'=>0,'cost'=>0];$o[$t][$k][$type==='income'?'income':'cost']+=$a;}
@@ -91,7 +94,7 @@ function fin_report($s,$b,$cash,$from,$to){
   if($type==='transfer'&&isset($bal[$r['to']]))$bal[$r['to']]['amount']+=$a;
  }
  $cp=cash_public($cash,$b);$bal['cash']['amount']=!empty($cp['opening_set'])?(int)$cp['balance']*100:null;$bal['cash']['current_only']=true;
- $trend=[];$m=new DateTimeImmutable(substr($from,0,7).'-01');while($m->format('Y-m-d')<=$to){$a=max($from,$m->format('Y-m-d'));$z=min($to,$m->format('Y-m-t'));[$v]=fin_calc($s,$rows,$a,$z);$trend[]=['month'=>$m->format('Y-m'),'income'=>$v['income'],'expenses'=>$v['expenses']+$v['tax'],'profit'=>$v['profit']];$m=$m->modify('+1 month');}
+ $trend=[];$m=new DateTimeImmutable(substr($from,0,7).'-01');while($m->format('Y-m-d')<=$to){$a=max($from,$m->format('Y-m-d'));$z=min($to,$m->format('Y-m-t'));[$v]=fin_calc($s,$rows,$a,$z);$trend[]=['month'=>$m->format('Y-m'),'income'=>$v['income'],'rental_income'=>$v['rental_income'],'expenses'=>$v['expenses']+$v['tax'],'profit'=>$v['profit']];$m=$m->modify('+1 month');}
  usort($period,function($a,$b){return strcmp($b['date'],$a['date'])?:strcmp($b['id'],$a['id']);});
  $rules=[];foreach($s['rules'] as $p)$rules[$p['id']]=$p;
  $reversed=[];foreach($s['ops'] as $p)if(!empty($p['reversal_of']))$reversed[]=$p['reversal_of'];
@@ -127,7 +130,9 @@ function fin_handle($action,$body,$me,$method){
     if(!isset($s['accounts'][$k])||$k==='cash')throw new InvalidArgumentException('Наличные операции проводятся в существующей кассе.');
     if($t==='transfer'&&(!isset($s['accounts'][$to])||$to==='cash'||$to===$k))throw new InvalidArgumentException('Выберите другой безналичный счёт.');
     if($t==='income'||$t==='expense'){if(!isset($s['categories'][$cat])||($t==='income')!==($s['categories'][$cat]['type']==='income'))throw new InvalidArgumentException('Выберите подходящую статью.');}else $cat=$t;
-    return fin_append($fp,$id,'op',['date'=>$d,'type'=>$t,'amount'=>$a,'account'=>$k,'to'=>$t==='transfer'?$to:'','category'=>$cat,'label'=>fin_text($body['label']??'')],$me);
+    $extra=[];
+    if($cat==='rental_income'){$extra=['tenant'=>fin_text($body['tenant']??''),'space'=>fin_text($body['space']??''),'rental_period'=>fin_text($body['rental_period']??'')];}
+    return fin_append($fp,$id,'op',['date'=>$d,'type'=>$t,'amount'=>$a,'account'=>$k,'to'=>$t==='transfer'?$to:'','category'=>$cat,'label'=>fin_text($body['label']??'')]+$extra,$me);
    }
    throw new InvalidArgumentException('Неизвестная операция.');
   });out($result);

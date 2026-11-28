@@ -938,7 +938,7 @@ if ($page === 'salon') {
          '<div id="klioManage" data-token="' . e($tok) . '"></div>',
          '<link rel="stylesheet" href="/manage/manage.css?v=13">',
          '<link rel="stylesheet" href="/manage/finance.css?v=1">',
-         '<script src="/manage/finance.js?v=1"></script>',
+         '<script src="/manage/finance.js?v=2"></script>',
          '<script src="/manage/manage.js?v=finance-1"></script>';
 }
 

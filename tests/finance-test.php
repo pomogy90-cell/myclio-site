@@ -45,6 +45,24 @@ $s['rules']=[rule('tax','all',600),rule('tax','all',600,'percent','2026-11-04',f
 [$v]=fin_calc(fin_defaults(),[],'2026-11-01','2026-11-30');check('zero income margin',$v['margin'],null);check('zero income break even',$v['break_even'],null);check('zero investment ROI',$v['roi'],null);check('zero visit average',$v['average'],null);
 check('kopecks exact',fin_money('19.99'),1999);check('zero allowed',fin_money('0'),0);check('leap date',fin_date('2028-02-29'),true);check('invalid date',fin_date('2026-02-29'),false);
 foreach(['-1','1.001','1e3','1,50'] as $x){try{fin_money($x);check('invalid money '.$x,false,true);}catch(InvalidArgumentException $e){check('invalid money '.$x,true,true);}}
+$rent=fin_defaults();
+$rent['ops']=[op('rent001','income',3000000,'bank','rental_income')+['tenant'=>'Test A','space'=>'Cabinet 1','rental_period'=>'November']];
+$rentCash=['deposits'=>[['id'=>'r1','t'=>strtotime('2026-11-07T10:00:00+03:00'),'amount'=>10000,'finance_category'=>'rental_income','space'=>'Cabinet 2','tenant'=>'Test B','rental_period'=>'November'],['id'=>'d2','t'=>strtotime('2026-11-07T10:00:00+03:00'),'amount'=>5000]]];
+$rent['rules']=[rule('tax','all',600)];
+$rr=fin_report($rent,[],$rentCash,'2026-11-01','2026-11-30');$rv=$rr['summary'];
+check('rental category exists',$rent['categories']['rental_income']['type'],'income');
+check('rent cash plus bank counted once',$rv['rental_income'],4000000);
+check('rent total revenue',$rv['income'],4000000);
+check('rent no CRM visits',$rv['visits'],0);
+check('rent no specialist reward',$rv['reward'],0);
+check('ordinary cash deposit remains capital',$rv['owner_in'],500000);
+check('rent included in full revenue accrual',$rv['tax'],240000);
+check('rent grouped by space',$rv['rental_by_space']['Cabinet 1'],3000000);
+check('rent cash channel',$rv['pay']['cash'],1000000);
+check('rent trend',$rr['trend'][0]['rental_income'],4000000);
+$rent['rules']=[rule('tax','cash',600)];
+[$rv]=fin_calc($rent,fin_project($rent,[],$rentCash),'2026-11-01','2026-11-30');
+check('rent cash-only scenario',$rv['tax'],60000);
 $DATA=sys_get_temp_dir().'/klio-fin-'.bin2hex(random_bytes(6));mkdir($DATA);
 $me=['name'=>'test'];
 // Test storage directly to avoid manage.php's exit response contract.

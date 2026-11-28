@@ -1,0 +1,23 @@
+name: Publish CLIO staging
+on:
+  push:
+    branches: [feature/master-service-sync]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: timeweb-clio-staging
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/feature/master-service-sync'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate and publish staging over FTPS
+        env:
+          STAGING_PASSWORD: ${{ secrets.TIMEWEB_STAGING_FTPS_PASSWORD }}
+        run: python3 .github/staging/publish.py

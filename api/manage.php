@@ -80,7 +80,7 @@ function book_info($it){
 /* снимок записи для журнала (все поля, включая финансы) */
 function book_snap($it){
     $s = [];
-    foreach (['date','start','end','client','phone','dir','service','services','spec','spec_id','comment','done','amount','pay','reward','state','src','needinfo','price_src'] as $k)
+    foreach (['date','start','end','client','phone','dir','service','services','spec','spec_id','comment','done','amount','pay','reward','state','src','needinfo','price_src','price'] as $k)
         $s[$k] = $it[$k] ?? null;
     return $s;
 }
@@ -231,6 +231,11 @@ if(!$me)out(['ok'=>false,'err'=>'Нужна авторизация.'],401);
 if(!ka_allowed($me['role'],$action))out(['ok'=>false,'err'=>'Недостаточно прав.'],403);
 if($action==='whoami')out(['ok'=>true,'name'=>$me['name'],'role'=>$me['role']]);
 if($action==='logout'){if($method!=='POST')out(['ok'=>false],405);ka_logout($me['token_hash']);out(['ok'=>true]);}
+// Employee operations are restricted before the shared owner routes.
+if($me['role']==='employee'){
+    require_once __DIR__.'/employee-live.php';
+    emp_dispatch($action,$body,$me,$method);
+}
 if($action==='employee_state'){
     if($me['role']!=='employee'||$method!=='GET')out(['ok'=>false,'err'=>'Недостаточно прав.'],403);
     out(['ok'=>true,'name'=>$me['name'],'items'=>ka_employee_items($me,book_load())]);
@@ -358,7 +363,10 @@ if ($action === 'leads') {
     if (file_exists($F_LEADS)) {
         $lines = file($F_LEADS, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
         $lines = array_slice($lines, -500);
-        foreach ($lines as $ln) {
+        // Keep latest append-only revision of each lead.
+        $latest=[];
+        foreach($lines as $ln){$x=json_decode($ln,true);if(is_array($x)&&!empty($x['id']))$latest[$x['id']]=$ln;}
+        foreach ($latest as $ln) {
             $j = json_decode($ln, true);
             if (!is_array($j) || empty($j['id'])) continue;
             $p = $proc[$j['id']] ?? null;
@@ -383,6 +391,8 @@ if ($action === 'leads') {
 }
 
 if ($action === 'lead_done') {
+    $leadLock=fopen($DATA.'/employee-leads-write.lock','c+b');if(!$leadLock||!flock($leadLock,LOCK_EX))out(['ok'=>false,'err'=>'Хранилище занято.'],503);
+    register_shutdown_function(function()use($leadLock){flock($leadLock,LOCK_UN);fclose($leadLock);});
     $id = (string)($body['id'] ?? '');
     if (!preg_match('/^klio-[\w-]+$/', $id)) out(['ok'=>false], 400);
     $proc = jread($F_LEADSP, []);
@@ -400,6 +410,8 @@ if ($action === 'lead_done') {
 }
 
 if ($action === 'lead_delete') {
+    $leadLock=fopen($DATA.'/employee-leads-write.lock','c+b');if(!$leadLock||!flock($leadLock,LOCK_EX))out(['ok'=>false,'err'=>'Хранилище занято.'],503);
+    register_shutdown_function(function()use($leadLock){flock($leadLock,LOCK_UN);fclose($leadLock);});
     $id = (string)($body['id'] ?? '');
     if (!preg_match('/^klio-[\w-]+$/', $id)) out(['ok'=>false], 400);
     $snap = lead_find($F_LEADS, $id);
@@ -448,6 +460,11 @@ if ($action === 'state') {
 
 /* ================= SAVE: создание/изменение записи ================= */
 if ($action === 'save') {
+    // All booking mutations use the same lock, including owner changes.
+    $bookingLock=fopen($DATA.'/bookings-write.lock','c+b');
+    if(!$bookingLock||!flock($bookingLock,LOCK_EX))out(['ok'=>false,'err'=>'Хранилище занято.'],503);
+    register_shutdown_function(function()use($bookingLock){flock($bookingLock,LOCK_UN);fclose($bookingLock);});
+    if($me['role']==='employee') $body=emp_validate_save($body,$me,book_load());
     $user = $me['name'] !== '' ? $me['name'] : '—';
     $b = book_load();
     $now = time();
@@ -508,6 +525,7 @@ if ($action === 'save') {
             'id'=>'b' . $b['seq'], 'date'=>$date, 'start'=>$start, 'end'=>$end,
             'client'=>$client, 'phone'=>$phone, 'dir'=>$dir, 'service'=>$serv, 'services'=>$services, 'spec'=>$spec, 'spec_id'=>$specId, 'comment'=>$comm,
             'done'=>$done, 'amount'=>$amount, 'pay'=>$pay, 'reward'=>$reward, 'state'=>$state,
+            'price'=>$body['price']??null,'source_lead'=>$body['source_lead']??null,
             'cash_at'=>null, 'paid_at'=>($amount!==null && $amount>0 && $pay && $state==='')?$now:null,
             'history'=>[['t'=>$now, 'u'=>$user, 'm'=>'Создана запись']],
             'v'=>$ver,
@@ -556,6 +574,8 @@ if ($action === 'save') {
     $it['client'] = $client; $it['phone'] = $phone; $it['comment'] = $comm;
     $it['dir'] = $dir; $it['service'] = $serv; $it['services'] = $services; $it['spec'] = $spec;
     if ($assignmentChanged) $it['spec_id']=$specId;
+    if(array_key_exists('price',$body))$it['price']=$body['price'];
+    if(($old['price']??null)!==($it['price']??null))$hist[]='Изменена стоимость услуги';
     $it['done'] = $done; $it['amount'] = $amount; $it['pay'] = $pay; $it['reward'] = $reward; $it['state'] = $state;
     if (empty($it['paid_at']) && $amount!==null && $amount>0 && $pay && $state==='' && (empty($old['amount']) || empty($old['pay']))) $it['paid_at']=$now;
     /* метка поступления наличных: ставится один раз при первой фиксации оплаты «Наличные»;
@@ -569,9 +589,10 @@ if ($action === 'save') {
     book_save($b);
 
     /* ----- типизированные события в журнал «История действий» ----- */
-    $evBase = ['client'=>$client, 'phone'=>$phone, 'spec'=>$spec, 'service'=>$svcLine];
+    $evBase = ['client'=>$client, 'phone'=>$phone, 'spec'=>$spec, 'spec_id'=>$specId, 'service'=>$svcLine];
     $evInfo = book_info($it);
     $evs = []; /* [type, title, before, after, fin] */
+    if(($old['price']??null)!==($it['price']??null))$evs[]=['price_change','Изменена стоимость услуги',['Стоимость'=>$old['price']??null],['Стоимость'=>$it['price']??null],1];
     if ($old['date'] !== $date || $old['start'] !== $start || $old['end'] !== $end)
         $evs[] = ['reschedule', 'Перенос записи',
             ['Дата'=>$dRus($old['date']), 'Время'=>$old['start'] . '–' . $old['end']],
@@ -802,6 +823,9 @@ if ($action === 'cash_deposit') {
 
 /* ================= DELETE: удаление записи (любого статуса, со следами в журнале) ================= */
 if ($action === 'delete') {
+    $bookingLock=fopen($DATA.'/bookings-write.lock','c+b');
+    if(!$bookingLock||!flock($bookingLock,LOCK_EX))out(['ok'=>false,'err'=>'Хранилище занято.'],503);
+    register_shutdown_function(function()use($bookingLock){flock($bookingLock,LOCK_UN);fclose($bookingLock);});
     $id = (string)($body['id'] ?? '');
     $b = book_load();
     foreach ($b['items'] as $i => $x) {

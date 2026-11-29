@@ -35,7 +35,7 @@ function ka_bootstrap($login,$password,$name){
 function ka_allowed($role,$action){
  if($role==='owner')return true;
  if($role==='administrator')return in_array($action,['whoami','logout','push_register','push_unregister','meta','save_meta','leads','lead_done','lead_delete','state','save','cash_opening','cash_payout','cash_deposit','delete','events','history'],true);
- if($role==='employee')return in_array($action,['whoami','logout','employee_state'],true);
+ if($role==='employee')return in_array($action,['whoami','logout','employee_state','state','events','save','leads','lead_save','lead_cancel','lead_done','employee_shifts','employee_payments','employee_history','employee_notifications'],true);
  return false;
 }
 function ka_issue($u,$src,$ttl){

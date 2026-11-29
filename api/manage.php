@@ -87,7 +87,15 @@ function book_snap($it){
 
 /* ----- блокировка-хранилище записей ----- */
 function book_load(){ global $F_BOOK; $b = jread($F_BOOK, []); if (!isset($b['version'])) $b = ['version'=>0,'seq'=>0,'items'=>[]]; return $b; }
-function book_save($b){ global $F_BOOK; jwrite($F_BOOK, $b); }
+function book_save($b){
+    global $F_BOOK;
+    $tmp=tempnam(dirname($F_BOOK),'booking-');
+    if($tmp===false)out(['ok'=>false,'err'=>'Ошибка хранилища.'],503);
+    $raw=json_encode($b,JSON_UNESCAPED_UNICODE);
+    if($raw===false||file_put_contents($tmp,$raw)!==strlen($raw)||!chmod($tmp,0600)||!rename($tmp,$F_BOOK)){
+        @unlink($tmp);out(['ok'=>false,'err'=>'Ошибка сохранения.'],503);
+    }
+}
 
 /* ----- касса: накопительный учёт наличных -----
    Остаток = начальный остаток + поступления наличными (за вычетом вознаграждения мастера)

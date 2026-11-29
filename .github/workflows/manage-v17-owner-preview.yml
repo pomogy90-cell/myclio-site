@@ -1,0 +1,75 @@
+name: Build CLIO V17-based owner preview
+on:
+  push:
+    branches: [build/manage-v17-owner-v18]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  owner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;34.0.0 platform-tools'
+      - name: Verify and extend exact original source
+        run: |
+          python3 android/manage-preview/prepare.py
+          node --check android/manage-preview/project/app/src/main/assets/manage/manage.js
+          node --check android/manage-preview/project/app/src/main/assets/comms/comms.js
+          node --check android/manage-preview/project/app/src/main/assets/manage/finance.js
+      - name: Assemble and lint
+        working-directory: android/manage-preview/project
+        run: gradle --no-daemon :app:assembleDebug :app:lintDebug
+      - name: Verify APK and original visual assets
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp android/manage-preview/project/app/build/outputs/apk/debug/app-debug.apk dist/Klio-Owner-V18-V17-Base.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs dist/Klio-Owner-V18-V17-Base.apk
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging dist/Klio-Owner-V18-V17-Base.apk > dist/package.txt
+          grep -F "package: name='com.klio.salon.manage.ownerpreview'" dist/package.txt
+          python3 - <<'PY'
+          import zipfile,hashlib
+          a=zipfile.ZipFile('app/klio.apk')
+          b=zipfile.ZipFile('dist/Klio-Owner-V18-V17-Base.apk')
+          assert b.testzip() is None
+          original=a.read('assets/app/index.html')
+          updated=b.read('assets/app/index.html')
+          assert updated.replace(b'https://test.ca904736.tw1.ru',b'https://myclio.ru')==original
+          images=[n for n in a.namelist() if n.startswith('assets/app/img/') and not n.endswith('/')]
+          assert len(images)==11,images
+          for n in images: assert a.read(n)==b.read(n),n
+          assert a.read('assets/app/icon-192.png')==b.read('assets/app/icon-192.png')
+          for n in ['assets/manage/manage.js','assets/manage/manage.css','assets/manage/finance.js','assets/comms/comms.js','assets/app/manage.html']:
+              assert n in b.namelist(),n
+          print('PASS: original HTML except staging URL, 11 original photos, icon and all module assets')
+          PY
+          sha256sum dist/Klio-Owner-V18-V17-Base.apk > dist/SHA256SUMS.txt
+      - name: Check staging HTTPS without credentials
+        shell: bash
+        run: |
+          if curl --fail --silent --show-error --max-time 12 https://test.ca904736.tw1.ru/source-revision.txt -o /tmp/clio-revision; then
+            if grep -Eq '^[0-9a-f]{40}$' /tmp/clio-revision; then
+              echo "HTTPS source marker: $(cat /tmp/clio-revision)" | tee dist/staging-status.txt
+            else
+              echo "HTTPS answered, source marker invalid" | tee dist/staging-status.txt
+            fi
+          else
+            echo "Staging HTTPS or source marker check failed; server not verified." | tee dist/staging-status.txt
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Klio-Owner-V18-V17-Base
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14

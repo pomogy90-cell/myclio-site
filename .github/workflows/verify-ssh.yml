@@ -1,0 +1,59 @@
+name: Check Timeweb SSH and secure transport
+on:
+  push:
+    branches: [diagnostics/timeweb-access-20261129]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 3
+    env:
+      SSH_HOST: ${{ secrets.STAGING_SSH_HOST }}
+      SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+      SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+      SSH_KNOWN_HOSTS: ${{ secrets.STAGING_SSH_KNOWN_HOSTS }}
+      SSH_PASSWORD: ${{ secrets.STAGING_SSH_PASSWORD }}
+      FTP_HOST: ${{ secrets.STAGING_FTP_HOST }}
+      FTP_USER: ${{ secrets.STAGING_FTP_USER }}
+      FTP_PASSWORD: ${{ secrets.STAGING_FTP_PASSWORD }}
+    steps:
+      - name: Check SSH endpoint, no credentials sent
+        shell: bash
+        run: |
+          set -u
+          host=vh480.timeweb.ru
+          echo 'Checking documented Timeweb host port 22'
+          if timeout 8 ssh-keyscan -T 5 -p 22 -t ed25519,ecdsa,rsa "$host" > /tmp/ssh-hostkeys 2>/dev/null && test -s /tmp/ssh-hostkeys; then
+            echo 'PASS: SSH endpoint responds'
+          else
+            echo 'FAIL: SSH endpoint not responding'
+          fi
+          for n in SSH_HOST SSH_USER SSH_KEY SSH_KNOWN_HOSTS SSH_PASSWORD; do
+            if [[ -n "${!n:-}" ]]; then echo "$n: PRESENT"; else echo "$n: MISSING"; fi
+          done
+          if [[ -n "$SSH_HOST" && -n "$SSH_USER" && -n "$SSH_KEY" && -n "$SSH_KNOWN_HOSTS" ]]; then
+            umask 077
+            printf '%s\n' "$SSH_KEY" > /tmp/staging-key
+            printf '%s\n' "$SSH_KNOWN_HOSTS" > /tmp/staging-known-hosts
+            trap 'rm -f /tmp/staging-key /tmp/staging-known-hosts' EXIT
+            ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/tmp/staging-known-hosts -o BatchMode=yes -o ConnectTimeout=8 -o IdentitiesOnly=yes -i /tmp/staging-key "$SSH_USER@$SSH_HOST" 'test -d "$HOME/myclio_test/public_html" && printf "PASS: authenticated SSH and staging directory\n"'
+          else
+            echo 'BLOCKED: no complete verified SSH key configuration; no authentication attempted'
+          fi
+      - name: Check FTPS availability using existing staging credentials
+        shell: bash
+        run: |
+          if [[ -z "$FTP_HOST" || -z "$FTP_USER" || -z "$FTP_PASSWORD" ]]; then echo 'FTP secrets absent'; exit 1; fi
+          if [[ "$FTP_HOST" != vh480.timeweb.ru || "$FTP_USER" != ca904736_staging ]]; then echo 'Unexpected target'; exit 1; fi
+          for url in "ftp://$FTP_HOST:21/.klio-env" "ftps://$FTP_HOST:990/.klio-env"; do
+            marker=$(mktemp)
+            if curl --silent --show-error --ssl-reqd --connect-timeout 5 --max-time 10 --user "$FTP_USER:$FTP_PASSWORD" "$url" -o "$marker"; then
+              if [[ "$(cat "$marker")" == staging ]]; then echo 'PASS: authenticated FTPS staging access'; rm -f "$marker"; exit 0; fi
+              echo 'Marker mismatch'
+            fi
+            rm -f "$marker"
+          done
+          echo 'No verified FTPS access'
+          exit 1

@@ -860,5 +860,105 @@ wireLead('bkForm', 'Запись (окно)', function(){ return {'Имя':gv('b
   f.addEventListener('keydown', function(e){ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); loadMap(); } });
 })();
 </script>
+<style id="kl-mobile-ui-style">
+/* Mobile prices and inline service selector; native desktop controls remain. */
+.kl-price-toggle,.kl-service-ui{display:none}
+@media(max-width:760px){
+ #page-prices .price-grid{gap:7px;grid-template-columns:1fr}
+ #page-prices .price-card.kl-price-ready{opacity:1;transform:none;transition:none;border-radius:13px;background:#fffdfa}
+ #page-prices .kl-price-ready>.pimg{display:none}
+ #page-prices .kl-price-toggle{width:100%;display:flex;align-items:center;text-align:left;gap:11px;padding:8px 11px;border:0;background:transparent;color:var(--text);font:inherit;min-height:51px;cursor:pointer}
+ #page-prices .kl-price-toggle img{width:36px;height:36px;border-radius:8px;object-fit:cover;flex:none}
+ #page-prices .kl-price-toggle strong{flex:1;font-size:14px;font-weight:650;line-height:1.3}
+ #page-prices .kl-price-toggle i,.kl-service-trigger i{width:8px;height:8px;border-right:1.5px solid #7d2a35;border-bottom:1.5px solid #7d2a35;transform:rotate(45deg);margin:0 6px 4px;flex:none;transition:transform .18s}
+ #page-prices .kl-price-toggle[aria-expanded=true] i,.kl-service-trigger[aria-expanded=true] i{transform:rotate(225deg);margin-bottom:0}
+ #page-prices .kl-price-ready>.pbody{display:none;padding:0 12px 10px}
+ #page-prices .kl-price-ready.kl-price-open>.pbody{display:block}
+ #page-prices .kl-price-ready h3{display:none}
+ #page-prices .p-row{font-size:13px;gap:10px;padding:9px 0}
+ #page-prices .p-row span{min-width:0;overflow-wrap:anywhere}
+ #page-prices .p-row b{white-space:normal;text-align:right;flex:none;max-width:40%}
+ select.kl-service-native{display:none!important}
+ .kl-service-ui{display:block;margin:5px 0 12px;min-width:0}
+ .kl-service-ui [hidden]{display:none!important}
+ .kl-service-trigger{display:flex;align-items:center;text-align:left;gap:8px;width:100%;min-height:46px;padding:10px 12px;border:1px solid #dcd1bf;border-radius:11px;background:#fffdfa;color:#2e2721;font:inherit;cursor:pointer}
+ .kl-service-trigger .kl-service-title{font-size:14px;line-height:1.3;flex:1;min-width:0;overflow-wrap:anywhere}
+ .kl-service-trigger .kl-service-cost,.kl-service-option .kl-service-cost{font-size:12px;font-weight:700;color:#7d2a35;white-space:normal;text-align:right;flex:none;max-width:35%}
+ .kl-service-panel{margin-top:5px;border:1px solid #e6dbc6;border-radius:12px;background:#fffdfa;padding:7px;box-shadow:0 5px 15px #5e1f2810}
+ .kl-service-panel .kl-service-search{box-sizing:border-box;width:100%;height:38px;padding:7px 10px!important;margin:0 0 5px!important;border:1px solid #e6dbc6;border-radius:8px;font-size:16px;background:white;color:#2e2721}
+ .kl-service-list{max-height:42vh;overflow-y:auto;overscroll-behavior:contain}
+ .kl-service-option{width:100%;border:0;border-bottom:1px solid #eee6d9;background:transparent;color:#2e2721;display:flex;align-items:center;text-align:left;gap:9px;min-height:43px;padding:8px 6px;font:inherit;cursor:pointer}
+ .kl-service-option:last-child{border-bottom:0}
+ .kl-service-option .kl-service-title{flex:1;min-width:0;font-size:13px;line-height:1.35;overflow-wrap:anywhere}
+ .kl-service-option[aria-pressed=true]{background:#f5ece5;border-radius:8px;color:#7d2a35;font-weight:650}
+ .kl-service-empty{font-size:13px;padding:10px;color:#786d60}
+}
+</style>
+<script id="kl-mobile-ui-script">
+(function(){
+'use strict';
+const mobile=window.matchMedia('(max-width:760px)');
+const node=(tag,cls)=>{const e=document.createElement(tag);if(cls)e.className=cls;return e;};
+const grid=document.querySelector('#page-prices .price-grid');
+const state=new WeakMap();
+function refreshPrices(){
+ if(!grid)return;
+ Array.from(grid.querySelectorAll('.price-card')).forEach((card,i)=>{
+  const body=card.querySelector('.pbody'),h=body&&body.querySelector('h3'),img=card.querySelector('.pimg img');if(!h)return;
+  let btn=card.querySelector('.kl-price-toggle');
+  if(!btn){btn=node('button','kl-price-toggle');btn.type='button';card.prepend(btn);}
+  const title=h.textContent.trim(),before=state.get(card);
+  if(before!==title){card.classList.remove('kl-price-open');state.set(card,title);}
+  body.id='kl-mobile-price-'+i;btn.setAttribute('aria-controls',body.id);
+  btn.setAttribute('aria-expanded',String(card.classList.contains('kl-price-open')));
+  const src=img?img.getAttribute('src')||'':'';
+  if(btn.dataset.title!==title||btn.dataset.src!==src||!btn.firstChild){
+   btn.replaceChildren();if(src){const thumb=node('img');thumb.src=src;thumb.alt='';thumb.loading='lazy';btn.append(thumb);}
+   const label=node('strong');label.textContent=title;btn.append(label,node('i'));btn.dataset.title=title;btn.dataset.src=src;
+  }
+  card.classList.add('kl-price-ready');
+ });
+}
+if(grid){
+ grid.addEventListener('click',e=>{const btn=e.target.closest('.kl-price-toggle');if(!btn)return;const card=btn.closest('.price-card'),open=!card.classList.contains('kl-price-open');card.classList.toggle('kl-price-open',open);btn.setAttribute('aria-expanded',String(open));});
+ refreshPrices();
+ let queued=false;new MutationObserver(()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;refreshPrices();});}).observe(grid,{subtree:true,childList:true,attributes:true,attributeFilter:['src']});
+}
+const pickers=[];
+function closeAll(except){pickers.forEach(p=>{if(p!==except)p.close();});}
+function splitOption(o){if(!o)return ['Выберите услугу',''];const t=o.textContent.trim(),sep=t.lastIndexOf(' · ');if(!o.value||sep<0)return [t,''];let p=t.slice(sep+3);if(/^\d[\d\s.,–-]*$/.test(p))p+=' ₽';return [t.slice(0,sep),p];}
+function addText(el,o){const [t,p]=splitOption(o),label=node('span','kl-service-title');label.textContent=t;el.append(label);if(p){const price=node('span','kl-service-cost');price.textContent=p;el.append(price);}}
+['zapisDetail','bkDetail','ctDetail'].forEach(id=>{
+ const select=document.getElementById(id);if(!select)return;
+ const root=node('div','kl-service-ui'),trigger=node('button','kl-service-trigger'),panel=node('div','kl-service-panel'),search=node('input','kl-service-search'),list=node('div','kl-service-list');
+ trigger.type='button';trigger.setAttribute('aria-expanded','false');trigger.setAttribute('aria-controls',id+'-panel');
+ panel.id=id+'-panel';panel.hidden=true;search.type='search';search.placeholder='Найти услугу';search.setAttribute('aria-label','Поиск услуги');search.autocomplete='off';search.enterKeyHint='search';
+ panel.append(search,list);root.append(trigger,panel);
+ const label=select.closest('label');(label||select).insertAdjacentElement('afterend',root);
+ select.classList.add('kl-service-native');
+ function drawTrigger(){trigger.replaceChildren();addText(trigger,select.options[select.selectedIndex]);trigger.append(node('i'));trigger.setAttribute('aria-label','Конкретная услуга: '+(select.options[select.selectedIndex]?.textContent||'Выберите услугу'));}
+ function render(){
+  const q=search.value.trim().toLocaleLowerCase('ru'),opts=Array.from(select.options);search.hidden=opts.length<=8;
+  list.replaceChildren();let n=0;
+  opts.forEach(o=>{if(o.disabled|| (q&&!o.textContent.toLocaleLowerCase('ru').includes(q)))return;
+   const b=node('button','kl-service-option');b.type='button';b.setAttribute('aria-pressed',String(o.selected));addText(b,o);b.addEventListener('click',()=>{select.value=o.value;select.dispatchEvent(new Event('change',{bubbles:true}));close();trigger.focus();});list.append(b);n++;
+  });
+  if(!n){const empty=node('div','kl-service-empty');empty.textContent='Услуги не найдены';list.append(empty);}
+ }
+ function close(){panel.hidden=true;trigger.setAttribute('aria-expanded','false');search.value='';}
+ const picker={close};pickers.push(picker);
+ trigger.addEventListener('click',()=>{if(!panel.hidden){close();return;}closeAll(picker);panel.hidden=false;trigger.setAttribute('aria-expanded','true');render();});
+ search.addEventListener('input',render);search.addEventListener('keydown',e=>{if(e.key==='Enter')e.preventDefault();});
+ root.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();close();trigger.focus();}});
+ select.addEventListener('change',()=>{drawTrigger();if(!panel.hidden)render();});
+ new MutationObserver(()=>{drawTrigger();if(!panel.hidden)render();}).observe(select,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['disabled','selected','value']});
+ if(select.form)select.form.addEventListener('reset',()=>setTimeout(()=>{close();drawTrigger();},0));
+ document.addEventListener('click',e=>{if(!root.contains(e.target))close();});
+ drawTrigger();
+});
+window.addEventListener('hashchange',()=>{closeAll();if(location.hash==='#page-prices'&&grid){grid.querySelectorAll('.kl-price-open').forEach(c=>{c.classList.remove('kl-price-open');c.querySelector('.kl-price-toggle')?.setAttribute('aria-expanded','false');});}});
+if(mobile.addEventListener)mobile.addEventListener('change',()=>closeAll());
+})();
+</script>
 </body>
 </html>

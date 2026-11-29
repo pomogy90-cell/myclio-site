@@ -1,0 +1,195 @@
+name: Build CLIO V18 offline owner demo
+on:
+  push:
+    branches: [build/owner-v18-offline-demo]
+permissions:
+  contents: read
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;34.0.0 platform-tools'
+      - name: Prepare original application and offline adapters
+        run: |
+          python3 android/manage-preview/prepare.py
+          cat > /tmp/offline.py <<'PY'
+          from pathlib import Path
+          import re
+          p=Path('android/manage-preview/project')
+          a=p/'app/src/main/assets'
+          def edit(path,fn):
+              t=path.read_text()
+              path.write_text(fn(t),encoding='utf-8')
+          edit(p/'app/build.gradle',lambda s:s.replace('com.klio.salon.manage.ownerpreview','com.klio.salon.manage.offlinedemo').replace('2.4-v18-preview','2.4-v18-offline-demo'))
+          m=p/'app/src/main/AndroidManifest.xml'
+          def manifest(s):
+              s=s.replace('КЛИО · Владелец (тест)','КЛИО · Владелец (демо)')
+              s=re.sub(r'<uses-permission\s+android:name="android.permission.INTERNET"\s*/>','',s)
+              s=s.replace('<manifest ','<manifest xmlns:tools="http://schemas.android.com/tools" ',1) if 'xmlns:tools=' not in s else s
+              s=s.replace('<application','<uses-permission android:name="android.permission.INTERNET" tools:node="remove"/>\n    <application',1)
+              return s
+          edit(m,manifest)
+          j=p/'app/src/main/java/com/klio/salon/manage/MainActivity.java'
+          def activity(s):
+              start=s.index('    private boolean navigate(Uri u)')
+              end=s.index('    private WebResourceResponse blocked()',start)
+              s=s[:start]+'''    private boolean navigate(Uri u) {
+                  if (trusted(u)) return false;
+                  Toast.makeText(this,"Демо: внешние ссылки отключены",Toast.LENGTH_SHORT).show();
+                  return true;
+              }
+          '''+s[end:]
+              s=s.replace('if ("https".equals(u.getScheme()) && ("fonts.googleapis.com".equals(host)||"fonts.gstatic.com".equals(host))) return null;','')
+              start=s.index('        if (!(p.matches(')
+              end=s.index('        String asset=',start)
+              s=s[:start]+'''        if ("/admin/".equals(p)) p="/admin/index.html";
+                  if (p.startsWith("/api/")) return blocked();
+          '''+s[end:]
+              s=s.replace('if (p==null || !"GET".equals(method)) return null;','if (p==null || !"GET".equals(method)) return blocked();')
+              s=s.replace('return null;','return blocked();') if False else s
+              s=s.replace('if(!p.startsWith("/img/")) return null;','if(!p.startsWith("/img/")) return blocked();')
+              s=s.replace('} catch (java.io.IOException missing) { return null; }','} catch (java.io.IOException missing) { return blocked(); }')
+              s=s.replace('        installBridge();','        // Offline demo never registers native notification bridge.')
+              return s
+          edit(j,activity)
+          # Keep original home assets and expose a direct demo entry above original tabs.
+          home=a/'app/index.html'
+          entry='''<div id="offline-demo-entry" style="position:fixed;right:12px;bottom:88px;z-index:9999;background:#792b40;color:#fff;padding:11px 15px;border-radius:20px;box-shadow:0 3px 14px #0003;font:600 13px sans-serif"><a style="color:inherit;text-decoration:none" href="/app/manage.html?src=app">ДЕМО · Управление салоном</a></div>'''
+          edit(home,lambda s:s.replace('</body>',entry+'</body>',1))
+          def crm(s):
+              s=s.replace('<html lang="ru">','<html lang="ru" data-local-klio>')
+              s=s.replace('<script src="/app/photo.js">','<script src="/demo.js"></script><script src="/app/photo.js">')
+              s=s.replace('<div id="klioManage">','<div style="background:#792b40;color:white;text-align:center;padding:5px;font:600 11px sans-serif">ОФЛАЙН-ДЕМО · вымышленные данные · без сервера</div><div id="klioManage">')
+              return s
+          edit(a/'app/manage.html',crm)
+          # Preserve actual communication UI; simulate outgoing call without microphone, network or dialer.
+          def comms(s):
+              start=s.index('  async function dial(to)')
+              end=s.index('  async function drain()',start)
+              s=s[:start]+'''  async function dial(to){
+              if(call)return;peer=to;call="demo-call";render();
+              if(overlay)overlay.querySelector('output').textContent="ДЕМО: имитация исходящего вызова. Реальный звонок не выполняется.";
+              clearTimeout(timer);timer=setTimeout(()=>end(),12000);
+            }
+          '''+s[end:]
+              s=s.replace("if(act==='tel'){const phone=", "if(act==='tel'){overlay.querySelector('output').textContent='ДЕМО: переход к телефонному звонку отключён.';return;const phone=")
+              s=s.replace("try{if(call)await signal('end');}finally{end();}","end();")
+              return s
+          edit(a/'comms/comms.js',comms)
+          # The site administration PHP panel cannot run in an APK. Clearly identify this boundary.
+          (a/'admin').mkdir(exist_ok=True)
+          (a/'admin/index.html').write_text('''<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Управление сайтом</title><body style="margin:24px;background:#efe8dc;color:#792b40;font:16px sans-serif"><h2>КЛИО · Управление сайтом</h2><p>Этот раздел требует PHP-сервера. В офлайн-демо доступны журнал, специалисты, финансовый учёт и сообщения.</p><a href="/app/manage.html?src=app">Вернуться к управлению салоном</a></body></html>''',encoding='utf-8')
+          print('Offline demo assets prepared')
+          
+          PY
+          python3 /tmp/offline.py
+          cat > android/manage-preview/project/app/src/main/assets/demo.js <<'JS'
+          (()=>{
+          'use strict';
+          const date=new Date(),day=date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0')+'-'+String(date.getDate()).padStart(2,'0');
+          const now=()=>Math.floor(Date.now()/1000);
+          const names=['Анна · маникюр','Мария · парикмахер','Елена · массаж'];
+          const prices=[{cat:'Маникюр',rows:[['Маникюр с покрытием','2500'],['Педикюр','3200']]},{cat:'Парикмахерские услуги',rows:[['Стрижка','2200'],['Окрашивание','5800']]},{cat:'Массаж',rows:[['Классический массаж','3500'],['Массаж лица','2800']]}];
+          const profiles=names.map((name,i)=>({id:'demo-master-'+i,name,active:true,configured:true,services:prices[i].rows.map(r=>({dir:prices[i].cat,name:r[0]}))}));
+          const bookings=names.map((spec,i)=>({id:'demo-'+i,date:day,start:['10:30','11:00','12:00'][i],end:['11:30','12:30','13:00'][i],client:['Клиент А','Клиент Б','Клиент В'][i],phone:'',dir:prices[i].cat,service:prices[i].rows[0][0],services:[prices[i].rows[0][0]],spec,comment:'Демонстрационная запись',done:i===0?1:0,amount:i===0?2500:null,reward:i===0?1000:null,pay:i===0?'cash':null,state:'',history:[]}));
+          const key='klio-offline-demo-v18';
+          let d;
+          try{d=JSON.parse(localStorage.getItem(key))}catch(e){}
+          if(!d)d={version:1,meta:{v:1,specialists:names,master_profiles:profiles},items:bookings,leads:[{id:'demo-lead',name:'Клиент Г',phone:'',date:day,wdate:day,wtime:'15:00',type:'Запись',page:'app',fields:{'Услуга':'Массаж лица','Направление':'Массаж'}}],history:[],cash:{opening_set:true,opening:5000,in:2500,in_full:2500,rewards:1000,dep:0,out:1000,balance:6500,payouts:[],history:[]},messages:[{id:1,sender:'demo-master-0',dest:'demo-owner',kind:'message',payload:JSON.stringify('Добрый день! Пример сообщения от сотрудника.'),ts:now()},{id:2,sender:'demo-owner',dest:'demo-master-0',kind:'message',payload:JSON.stringify('Спасибо, запись подтверждена.'),ts:now()}],rows:[{id:'rent-1',date:day,type:'income',category:'rental_income',account:'bank',amount:2500000,label:'Арендная плата',source:'manual',tenant:'Демо-арендатор',space:'Кабинет № 1',rental_period:'Месяц'}],accounts:[{id:'cash',name:'Касса'},{id:'bank',name:'Расчётный счёт'},{id:'qr',name:'QR'}],categories:[{id:'rental_income',name:'Аренда',type:'income'},{id:'materials',name:'Материалы',type:'direct'},{id:'rent',name:'Аренда помещения',type:'fixed'},{id:'other',name:'Прочие расходы',type:'variable'}],rules:[],reversed:[]};
+          const persist=()=>{try{localStorage.setItem(key,JSON.stringify(d))}catch(e){}};
+          const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+          const response=(o,status=200)=>Promise.resolve(new Response(JSON.stringify(o),{status,headers:{'Content-Type':'application/json'}}));
+          const ok=o=>response({ok:true,...o});
+          const error=msg=>response({ok:false,err:msg},400);
+          function report(){
+           const rental=d.rows.filter(r=>r.type==='income'&&r.category==='rental_income').reduce((n,r)=>n+r.amount,0);
+           const extra=d.rows.filter(r=>r.type==='income'&&r.category!=='rental_income').reduce((n,r)=>n+r.amount,0);
+           const expense=d.rows.filter(r=>r.type==='expense').reduce((n,r)=>n+r.amount,0);
+           const crm=12500000,reward=4500000,direct=700000+expense,fixed=3000000,variable=900000,tax=800000,income=crm+rental+extra,gross=income-reward-direct,before_tax=gross-fixed-variable,profit=before_tax-tax;
+           const s={income,rental_income:rental,crm_income:crm,reward,direct,fixed,variable,gross,before_tax,tax,profit,expenses:reward+direct+fixed+variable,margin:profit/income*100,average:250000,break_even:8500000,roi:18,pay:{cash:4000000,qr:2500000,sbp:2000000,term:4000000,other:rental+extra},owner_in:0,owner_out:0,investment:1000000,tax_paid:0,reward_paid:0,rental_by_space:{'Кабинет № 1':rental},accruals:[{name:'Демо-начисление',amount:tax}],by_dir:{a:{name:'Маникюр',income:4500000,cost:1900000},b:{name:'Массаж',income:4000000,cost:1800000},c:{name:'Парикмахерские услуги',income:4000000,cost:1500000}},by_master:{a:{name:names[0],income:4500000,cost:1900000}},categories:{materials:direct,rent:fixed,other:variable}};
+           return {summary:s,accounts:d.accounts,categories:d.categories,rows:d.rows,rules:d.rules,reversed:d.reversed,balances:Object.fromEntries(d.accounts.map(a=>[a.id,{name:a.name,amount:a.id==='cash'?d.cash.balance*100:5200000,current_only:a.id==='cash'}])),trend:[{month:day.slice(0,7),income,rental_income:rental,expenses:s.expenses+tax,profit}]};
+          }
+          const nativeFetch=window.fetch.bind(window);
+          window.fetch=async (input,opts={})=>{
+           const u=new URL(typeof input==='string'?input:input.url,location.href);
+           let b={};try{b=JSON.parse(opts.body||'{}')}catch(e){}
+           if(u.pathname==='/api/content.json')return response({prices});
+           if(u.pathname==='/api/comms.php'){
+             if(b.kind==='message'){d.messages.push({id:d.messages.length+1,sender:'demo-owner',dest:b.to,kind:'message',payload:JSON.stringify(b.data),ts:now()});persist();return ok({});}
+             if(b.kind==='phone')return ok({});
+             if(b.kind)return error('Демо: реальный вызов отключён');
+             return response({me:'demo-owner',contacts:d.meta.master_profiles.map(p=>({id:p.id,name:p.name,phone:''})),ice:[],events:d.messages.filter(e=>e.id>Number(u.searchParams.get('after')||0))});
+           }
+           if(u.pathname==='/api/manage.php'){
+           const a=b.action||u.searchParams.get('action');
+           switch(a){
+           case 'whoami':case 'login':return ok({name:'Владелец · ДЕМО',role:'owner',token:'offline-demo-token'});
+           case 'logout':return ok({});
+           case 'state':return ok({version:d.version,items:Number(u.searchParams.get('since'))===d.version?[]:d.items,meta:d.meta,cash:d.cash,deleted:[]});
+           case 'events':return ok({events:[],seq:0});
+           case 'history':return ok({rows:d.history,users:['Владелец · ДЕМО'],specs:d.meta.specialists});
+           case 'leads':return ok({leads:d.leads.filter(l=>Boolean(l.done)===Boolean(u.searchParams.get('done')))});
+           case 'lead_done':case 'lead_delete':if(a==='lead_done')d.leads.forEach(l=>{if(l.id===b.id)l.done=true});else d.leads=d.leads.filter(l=>l.id!==b.id);persist();return ok({});
+           case 'save':{const item={...b,id:b.id||uid(),history:[]};d.items=d.items.filter(i=>i.id!==item.id).concat(item);d.version++;persist();return ok({item,version:d.version});}
+           case 'delete':d.items=d.items.filter(i=>i.id!==b.id);d.version++;persist();return ok({version:d.version});
+           case 'save_meta':{d.meta.master_profiles=b.master_profiles.map(p=>({...p,id:p.id||uid(),configured:true}));d.meta.specialists=d.meta.master_profiles.filter(p=>p.active).map(p=>p.name);d.meta.v++;persist();return ok({meta:d.meta});}
+           case 'finance_report':return ok(report());
+           case 'finance_add':d.rows.push({...b,id:uid(),amount:Math.round(Number(b.amount)*100),source:'manual',by:'ДЕМО'});persist();return ok({});
+           case 'finance_account':d.accounts.push({id:uid(),name:b.name});persist();return ok({});
+           case 'finance_category':d.categories.push({id:uid(),name:b.name,type:b.type});persist();return ok({});
+           case 'finance_rule':d.rules.push({...b,id:uid(),value:Math.round(Number(b.value)*100)});persist();return ok({});
+           case 'finance_reverse':d.reversed.push(b.target);persist();return ok({});
+           case 'cash_opening':d.cash.opening=Number(b.amount);d.cash.opening_set=true;d.cash.balance=d.cash.opening+d.cash.in-d.cash.out;persist();return ok({cash:d.cash});
+           case 'cash_deposit':d.cash.dep+=Number(b.amount);d.cash.balance+=Number(b.amount);if(b.finance_category==='rental_income')d.rows.push({id:uid(),date:day,type:'income',category:'rental_income',account:'cash',amount:Number(b.amount)*100,label:b.source,source:'cash'});persist();return ok({cash:d.cash});
+           case 'cash_payout':d.cash.out+=Number(b.amount);d.cash.balance-=Number(b.amount);persist();return ok({cash:d.cash});
+           default:return error('Эта серверная операция не реализована в офлайн-демо');
+           }
+           }
+           if(u.origin===location.origin&&!u.pathname.startsWith('/api/'))return nativeFetch(input,opts);
+           return error('Офлайн-демо: сеть отключена');
+          };
+          try{localStorage.setItem('klio_manage',JSON.stringify({token:'offline-demo-token',name:'Владелец · ДЕМО'}))}catch(e){}
+          window.KlioPush={setToken(){},clearToken(){},goHome(){location.href='/app/index.html'}};
+          })();
+          JS
+          for f in demo.js manage/manage.js manage/finance.js comms/comms.js app/photo.js; do node --check "android/manage-preview/project/app/src/main/assets/$f"; done
+      - name: Assemble offline APK
+        working-directory: android/manage-preview/project
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Verify isolation and APK signature
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp android/manage-preview/project/app/build/outputs/apk/debug/app-debug.apk dist/Klio-Owner-V18-Offline-Demo.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose dist/Klio-Owner-V18-Offline-Demo.apk
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging dist/Klio-Owner-V18-Offline-Demo.apk > dist/package.txt
+          grep -F "package: name='com.klio.salon.manage.offlinedemo'" dist/package.txt
+          if grep -F 'android.permission.INTERNET' dist/package.txt; then echo 'FAIL: internet permission present'; exit 1; fi
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('app/klio.apk') as old, zipfile.ZipFile('dist/Klio-Owner-V18-Offline-Demo.apk') as new:
+              assert new.testzip() is None
+              for n in old.namelist():
+                  if n.startswith('assets/app/img/') and not n.endswith('/'): assert old.read(n)==new.read(n),n
+              assert 'ОФЛАЙН' in new.read('assets/app/manage.html').decode()
+              assert b'offline-demo-token' in new.read('assets/demo.js')
+          print('PASS: original images, offline marker and local API')
+          PY
+          sha256sum dist/Klio-Owner-V18-Offline-Demo.apk > dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Klio-Owner-V18-Offline-Demo
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14

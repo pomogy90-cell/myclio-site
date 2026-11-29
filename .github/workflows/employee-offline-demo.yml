@@ -1,0 +1,301 @@
+name: Build CLIO V18 offline employee demo
+on:
+  push:
+    branches: [build/employee-v18-offline-demo]
+permissions:
+  contents: read
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;34.0.0 platform-tools'
+      - name: Prepare original application and offline adapters
+        run: |
+          python3 android/manage-preview/prepare.py
+          cat > /tmp/offline.py <<'PY'
+          from pathlib import Path
+          import re
+          p=Path('android/manage-preview/project')
+          a=p/'app/src/main/assets'
+          def edit(path,fn):
+              t=path.read_text()
+              path.write_text(fn(t),encoding='utf-8')
+          edit(p/'app/build.gradle',lambda s:s.replace('com.klio.salon.manage.ownerpreview','com.klio.salon.manage.employeeoffline').replace('2.4-v18-preview','2.4-v18-offline-demo'))
+          m=p/'app/src/main/AndroidManifest.xml'
+          def manifest(s):
+              s=s.replace('КЛИО · Владелец (тест)','КЛИО · Владелец (демо)')
+              s=re.sub(r'<uses-permission\s+android:name="android.permission.INTERNET"\s*/>','',s)
+              s=s.replace('<manifest ','<manifest xmlns:tools="http://schemas.android.com/tools" ',1) if 'xmlns:tools=' not in s else s
+              s=s.replace('<application','<uses-permission android:name="android.permission.INTERNET" tools:node="remove"/>\n    <application',1)
+              return s
+          edit(m,manifest)
+          j=p/'app/src/main/java/com/klio/salon/manage/MainActivity.java'
+          def activity(s):
+              start=s.index('    private boolean navigate(Uri u)')
+              end=s.index('    private WebResourceResponse blocked()',start)
+              s=s[:start]+'''    private boolean navigate(Uri u) {
+                  if (trusted(u)) return false;
+                  Toast.makeText(this,"Демо: внешние ссылки отключены",Toast.LENGTH_SHORT).show();
+                  return true;
+              }
+          '''+s[end:]
+              s=s.replace('if ("https".equals(u.getScheme()) && ("fonts.googleapis.com".equals(host)||"fonts.gstatic.com".equals(host))) return null;','')
+              start=s.index('        if (!(p.matches(')
+              end=s.index('        String asset=',start)
+              s=s[:start]+'''        if ("/admin/".equals(p)) p="/admin/index.html";
+                  if (p.startsWith("/api/")) return blocked();
+          '''+s[end:]
+              s=s.replace('if (p==null || !"GET".equals(method)) return null;','if (p==null || !"GET".equals(method)) return blocked();')
+              s=s.replace('return null;','return blocked();') if False else s
+              s=s.replace('if(!p.startsWith("/img/")) return null;','if(!p.startsWith("/img/")) return blocked();')
+              s=s.replace('} catch (java.io.IOException missing) { return null; }','} catch (java.io.IOException missing) { return blocked(); }')
+              s=s.replace('        installBridge();','        // Offline demo never registers native notification bridge.')
+              return s
+          edit(j,activity)
+          # Keep original home assets and expose a direct demo entry above original tabs.
+          home=a/'app/index.html'
+          entry='''<div id="offline-demo-entry" style="position:fixed;right:12px;bottom:88px;z-index:9999;background:#792b40;color:#fff;padding:11px 15px;border-radius:20px;box-shadow:0 3px 14px #0003;font:600 13px sans-serif"><a style="color:inherit;text-decoration:none" href="/app/manage.html?src=app">ДЕМО · Управление салоном</a></div>'''
+          edit(home,lambda s:s.replace('</body>',entry+'</body>',1))
+          def crm(s):
+              s=s.replace('<html lang="ru">','<html lang="ru" data-local-klio>')
+              s=s.replace('<script src="/app/photo.js">','<script src="/demo.js"></script><script src="/app/photo.js">')
+              s=s.replace('<div id="klioManage">','<div style="background:#792b40;color:white;text-align:center;padding:5px;font:600 11px sans-serif">ОФЛАЙН-ДЕМО · вымышленные данные · без сервера</div><div id="klioManage">')
+              return s
+          edit(a/'app/manage.html',crm)
+          # Preserve actual communication UI; simulate outgoing call without microphone, network or dialer.
+          def comms(s):
+              start=s.index('  async function dial(to)')
+              end=s.index('  async function drain()',start)
+              s=s[:start]+'''  async function dial(to){
+              if(call)return;peer=to;call="demo-call";render();
+              if(overlay)overlay.querySelector('output').textContent="ДЕМО: имитация исходящего вызова. Реальный звонок не выполняется.";
+              clearTimeout(timer);timer=setTimeout(()=>end(),12000);
+            }
+          '''+s[end:]
+              s=s.replace("if(act==='tel'){const phone=", "if(act==='tel'){overlay.querySelector('output').textContent='ДЕМО: переход к телефонному звонку отключён.';return;const phone=")
+              s=s.replace("try{if(call)await signal('end');}finally{end();}","end();")
+              return s
+          edit(a/'comms/comms.js',comms)
+          # The site administration PHP panel cannot run in an APK. Clearly identify this boundary.
+          (a/'admin').mkdir(exist_ok=True)
+          (a/'admin/index.html').write_text('''<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Управление сайтом</title><body style="margin:24px;background:#efe8dc;color:#792b40;font:16px sans-serif"><h2>КЛИО · Управление сайтом</h2><p>Этот раздел требует PHP-сервера. В офлайн-демо доступны журнал, специалисты, финансовый учёт и сообщения.</p><a href="/app/manage.html?src=app">Вернуться к управлению салоном</a></body></html>''',encoding='utf-8')
+          print('Offline demo assets prepared')
+          
+          PY
+          python3 /tmp/offline.py
+          cat > /tmp/employee-overrides.js <<'JS'
+          
+          // Employee-only screens: keep the original journal renderer and common design.
+          var emp=window.KlioEmployeeDemo;
+          var empShifts=[];
+          function empServices(selected){return emp.services.map(x=>'<option'+(x===selected?' selected':'')+'>'+esc(x)+'</option>').join('');}
+          function empInput(label,name,value,type){return '<label class="mng-lbl">'+esc(label)+'</label><input class="mng-inp" name="'+name+'" type="'+(type||'text')+'" value="'+esc(value||'')+'">';}
+          function empModal(title,content,submit,other){
+           var old=document.getElementById('mngOvl');if(old)old.remove();
+           var ovl=document.createElement('div');ovl.className='mng-ovl';ovl.id='mngOvl';
+           ovl.innerHTML='<div class="mng-card"><div class="mng-grip"></div><button class="mng-x" type="button" id="empClose">✕</button><h2>'+esc(title)+'</h2><p style="color:var(--mut);font-size:13px">'+esc(emp.me)+'</p><form id="empForm">'+content+'<div style="margin-top:16px" class="mng-actions"><button class="mng-btn gold" type="submit">Сохранить</button>'+(other||'')+'</div><p id="empErr" style="color:#a12743"></p></form></div>';
+           root.appendChild(ovl);ovl.querySelector('#empClose').onclick=()=>ovl.remove();ovl.onclick=e=>{if(e.target===ovl)ovl.remove();};
+           var f=ovl.querySelector('form');f.onsubmit=async e=>{e.preventDefault();try{await submit(Object.fromEntries(new FormData(f)));ovl.remove();}catch(x){ovl.querySelector('#empErr').textContent=x.msg||x.message||'Ошибка';}};
+           return ovl;
+          }
+          openCard=function(bid,soft,prefill){
+           var x=bid?S.items[bid]:null,p=prefill||{},isNew=!x;
+           if(!x)x={id:'',date:p.date||S.date,start:p.start||'12:00',end:p.end||'13:00',client:p.client||'',phone:p.phone||'',service:p.service||emp.services[0],comment:'',state:'',done:0};
+           var content=empInput('Клиент','client',x.client)+empInput('Телефон','phone',x.phone,'tel')+'<label class="mng-lbl">Услуга</label><select class="mng-inp" name="service">'+empServices(x.service)+'</select><div class="mng-frm2"><div>'+empInput('Дата','date',x.date,'date')+'</div><div>'+empInput('Начало','start',x.start,'time')+'</div><div>'+empInput('Окончание','end',x.end,'time')+'</div></div><label class="mng-lbl">Комментарий</label><textarea class="mng-inp" name="comment" rows="3">'+esc(x.comment)+'</textarea><label class="mng-check"><input name="done" type="checkbox" '+(x.done?'checked':'')+'> Услуга оказана</label>'+(x.state==='canceled'?'<p>Запись отменена</p>':'');
+           async function save(v,state){var j=await api(null,{...v,action:'save',id:x.id,state,done:v.done==='on'});S.items[j.item.id]=j.item;S.version=j.version;refreshViews();updateBadges();toast(state==='canceled'?'Запись отменена':'Сохранено');}
+           var modal=empModal(isNew?'Новая запись':'Моя запись',content,v=>save(v,x.state||''),isNew?'':'<button type="button" class="mng-btn" id="empCancel">'+(x.state==='canceled'?'Восстановить':'Отменить запись')+'</button>');
+           var cancel=modal.querySelector('#empCancel');if(cancel)cancel.onclick=async()=>{if(!confirm(x.state==='canceled'?'Восстановить запись?':'Отменить запись?'))return;try{await save(Object.fromEntries(new FormData(modal.querySelector('form'))),x.state==='canceled'?'':'canceled');modal.remove();}catch(e){modal.querySelector('#empErr').textContent=e.msg||'Ошибка';}};
+          };
+          openLeadCard=function(x){
+           x=x||{id:'',name:'',phone:'',service:emp.services[0],wdate:S.date,wtime:'12:00',comment:'',status:'new'};
+           var content=empInput('Клиент','name',x.name)+empInput('Телефон','phone',x.phone,'tel')+'<label class="mng-lbl">Услуга</label><select class="mng-inp" name="service">'+empServices(x.service)+'</select>'+empInput('Желаемая дата','wdate',x.wdate,'date')+empInput('Желаемое время','wtime',x.wtime,'time')+'<label class="mng-lbl">Комментарий</label><textarea class="mng-inp" name="comment" rows="3">'+esc(x.comment)+'</textarea>';
+           var modal=empModal(x.id?'Моя заявка':'Новая заявка',content,async v=>{await api(null,{...v,id:x.id,action:'lead_save'});renderLeads();toast('Заявка сохранена');},x.id&&x.status==='new'?'<button type="button" class="mng-btn" id="empLeadBook">В журнал</button><button type="button" class="mng-btn" id="empLeadCancel">Отменить заявку</button>':'');
+           var c=modal.querySelector('#empLeadCancel');if(c)c.onclick=async()=>{if(!confirm('Отменить заявку?'))return;try{await api(null,{action:'lead_cancel',id:x.id});modal.remove();renderLeads();}catch(e){modal.querySelector('#empErr').textContent=e.msg||'Ошибка';}};
+           var b=modal.querySelector('#empLeadBook');if(b)b.onclick=async()=>{try{var v=Object.fromEntries(new FormData(modal.querySelector('form')));var m=t2m(v.wtime)+60;var j=await api(null,{action:'save',client:v.name,phone:v.phone,service:v.service,date:v.wdate,start:v.wtime,end:m2t(m),comment:v.comment});await api(null,{action:'lead_done',id:x.id});S.items[j.item.id]=j.item;S.version=j.version;modal.remove();renderLeads();toast('Запись добавлена в журнал');}catch(e){modal.querySelector('#empErr').textContent=e.msg||'Ошибка';}};
+          };
+          renderLeads=function(){
+           var host=document.getElementById('mngBody');host.innerHTML='<div class="mng-empty">Загружаем заявки…</div>';
+           api('action=leads').then(j=>{if(S.view!=='leads')return;S.leadsCount=j.leads.filter(x=>x.status==='new').length;updateBadges();host.innerHTML='<div class="mng-sec-h"><b>Мои заявки</b><button class="mng-btn gold sm" id="empAddLead">+ Новая</button></div>'+j.leads.map((x,i)=>'<div class="mng-lead" data-emp-lead="'+i+'"><div class="inf"><div class="nm">'+esc(x.name)+'</div><div class="det">'+esc(x.service)+'</div><div class="dt2">'+esc(x.wdate)+' · '+esc(x.wtime)+' · '+({new:'Новая',done:'Обработана',canceled:'Отменена'}[x.status])+'</div><div class="dt2">'+esc(x.comment)+'</div></div><button class="mng-btn sm">Открыть</button></div>').join('')+(j.leads.length?'':'<div class="mng-empty">Нет заявок</div>');host.querySelector('#empAddLead').onclick=()=>openLeadCard(null);host.querySelectorAll('[data-emp-lead]').forEach(b=>b.onclick=()=>openLeadCard(j.leads[+b.dataset.empLead]));});
+          };
+          renderNotif=function(){
+           var host=document.getElementById('mngBody');api('action=employee_notifications').then(j=>{if(S.view!=='notif')return;host.innerHTML='<div class="mng-sec-h"><b>Мои уведомления</b></div>'+j.rows.map(x=>'<div class="mng-lead"><div class="inf"><div class="nm">'+esc(x.title)+'</div><div class="det">'+esc(x.text)+'</div><div class="dt2">'+esc(new Date(x.t*1000).toLocaleString('ru-RU'))+'</div></div></div>').join('');S.notifSeq=S.evSeq=j.rows.length;saveNfSeq();updateBadges();});
+          };
+          function renderEmpShifts(){
+           var host=document.getElementById('mngBody');host.innerHTML='<div class="mng-sec-h"><b>Мои смены</b><button class="mng-btn sm" id="empBack">К журналу</button></div><p style="padding:0 12px;color:var(--mut)">Ваш личный график · только просмотр</p><div id="empShiftRows"></div>';
+           host.querySelector('#empBack').onclick=()=>{S.view='cal';renderShell();};
+           api('action=employee_shifts').then(j=>{if(S.view!=='shifts')return;empShifts=j.shifts;host.querySelector('#empShiftRows').innerHTML=j.shifts.map(x=>'<div class="mng-lead"><div class="inf"><div class="nm">'+esc(dRusT(x.date))+' · '+esc(weekDay(x.date))+'</div><div class="det">'+(x.working?esc(x.start+'–'+x.end):'Выходной')+'</div></div><span class="mng-st '+(x.working?'stt-planned':'stt-canceled')+'">'+(x.working?'Смена':'Выходной')+'</span></div>').join('');});
+          }
+          var originalCalTools=calTools;
+          calTools=function(){return '<div style="display:flex;align-items:center;justify-content:space-between;padding:9px 12px;gap:8px;background:#fffdfa;border-bottom:1px solid #e6d9c6"><div><b style="color:#79283e">'+esc(emp.me)+'</b><div style="font-size:12px;color:#78685e">Личный журнал</div></div><button class="mng-btn sm" id="empShifts">Мои смены</button></div>'+originalCalTools();};
+          var originalBindCalTools=bindCalTools;
+          bindCalTools=function(){originalBindCalTools();var b=document.getElementById('empShifts');if(b)b.onclick=()=>{S.view='shifts';renderShell();};};
+          groupChips=function(){return '';};
+          unfinishedList=function(){return [];};
+          showUnfinished=function(){};
+          handleDeepLink=function(){};
+          startPoll=function(){};
+          pushBridge=function(){};
+          doLogout=function(){clearInterval(S.timer);sessionStorage.removeItem('klio_employee_token');localStorage.removeItem('klio_manage');location.href='/app/index.html';};
+          
+          JS
+          cat > /tmp/employee.py <<'PY'
+          from pathlib import Path
+          import re
+          p=Path('android/manage-preview/project')
+          a=p/'app/src/main/assets'
+          def edit(path,fn):
+              t=path.read_text()
+              path.write_text(fn(t),encoding='utf-8')
+          edit(p/'app/build.gradle',lambda s:s.replace('com.klio.salon.manage.offlinedemo','com.klio.salon.manage.employeeoffline').replace('2.4-v18-offline-demo','2.4-v18-employee-demo'))
+          edit(p/'app/src/main/AndroidManifest.xml',lambda s:s.replace('КЛИО · Владелец (демо)','КЛИО · Сотрудник (демо)'))
+          edit(a/'app/index.html',lambda s:s.replace('ДЕМО · Управление салоном','ДЕМО · Мой кабинет').replace('Управление салоном','Мой кабинет'))
+          def page(s):
+              s=s.replace('Управление салоном','Мой кабинет').replace('ОФЛАЙН-ДЕМО · вымышленные данные · без сервера','МОЙ КАБИНЕТ · ОФЛАЙН-ДЕМО')
+              s=re.sub(r'<link rel="stylesheet" href="/manage/finance.css[^"]*">','',s)
+              s=re.sub(r'<script src="/manage/finance.js[^"]*"></script>','',s)
+              s=re.sub(r'<link rel="stylesheet" href="/app/profile.css"><script src="/demo.js"></script><script src="/app/photo.js"></script>','<script src="/demo.js"></script>',s)
+              s=s.replace('</style>','#klioManage #lstSpec,#klioManage #calSet{display:none!important}.mng-bnav{grid-template-columns:repeat(2,minmax(0,1fr))!important}</style>')
+              return s
+          edit(a/'app/manage.html',page)
+          def crm(s):
+              s=s.replace("if(S.role!=='owner'&&S.role!=='administrator')","if(S.role!=='employee')")
+              s=s.replace("if(S.role==='owner'||S.role==='administrator')boot()","if(S.role==='employee')boot()").replace("if(S.role==='owner')boot()","if(S.role==='employee')boot()")
+              s=s.replace("if(S.view==='finance'&&S.role!=='owner') S.view='cal';","if(['cal','leads','notif','shifts'].indexOf(S.view)<0) S.view='cal';")
+              s=s.replace("if(!S.dirs.some(function(d){return d.cat===SOL_DIR;})) S.dirs.push({cat:SOL_DIR,rows:SOL_SERVICES.slice(),price:{}});","S.ui.groupBy='spec';")
+              s=s.replace("cal:'Журнал', leads:'Заявки'","cal:'Мой журнал', leads:'Мои заявки', shifts:'Мои смены'")
+              s=s.replace('<span>Журнал</span>','<span>Мой журнал</span>').replace('<span>Заявки</span>','<span>Мои заявки</span>')
+              lines=s.splitlines(keepends=True)
+              s=''.join(l for l in lines if not ('data-v="bal"' in l or 'data-v="hist"' in l or 'data-v="finance"' in l or 'id="mshSpec"' in l or 'id="mshHist"' in l or "getElementById('mshSpec')" in l or "getElementById('mshHist')" in l))
+              # prepare.py inserts owner menu expression on two consecutive lines; remove it in full.
+              s=re.sub(r"    \(S\.role==='owner' \? '<button class=\"mng-menurow\" id=\"mshFinance\"[^\n]*\n      '<button class=\"mng-menurow\" id=\"mshSite\"[^\n]*\n",'',s)
+              s=re.sub(r"  var f = document\.getElementById\('mshFinance'\);\n  if\(f\) f\.onclick=[^\n]*\n  var site = document\.getElementById\('mshSite'\);\n  if\(site\) site\.onclick=[^\n]*\n",'',s)
+              s=s.replace("  else if (S.view === 'notif') renderNotif();\n  else renderSpecs();","  else if (S.view === 'notif') renderNotif();\n  else if (S.view === 'shifts') renderEmpShifts();")
+              s=s.replace("    openCard(null, false, {date: S.calMode === 'day' ? S.date : todayStr(), spec: S.fSpec || ''});","    if(S.view==='leads')openLeadCard(null);else openCard(null,false,{date:S.date});")
+              s=s.replace("var s = document.getElementById('mngBody')", "var s = document.getElementById('mngBody')")
+              # Replace init login path with demo identity only; no owner authentication or default login form.
+              i=s.index('/* ================= INIT ================= */')
+              s=s[:i]+Path('/tmp/employee-overrides.js').read_text()+"\nS.token='offline-employee-token';S.name=emp.me;S.role='employee';boot();\n})();\n"
+              return s
+          edit(a/'manage/manage.js',crm)
+          for rel in ['manage/finance.js','manage/finance.css','app/photo.js','app/profile.css','admin/index.html']:
+              (a/rel).unlink(missing_ok=True)
+          # Reject external navigation and network as inherited from the owner offline build.
+          print('Employee offline UI, owner modules excluded')
+          
+          PY
+          python3 /tmp/employee.py
+          cat > android/manage-preview/project/app/src/main/assets/demo.js <<'JS'
+          (()=>{
+          'use strict';
+          const me='Анна · мастер маникюра', owner='Владелец салона', id='demo-employee', ownerId='demo-owner';
+          const date=new Date(), iso=x=>x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0');
+          const day=iso(date), now=()=>Math.floor(Date.now()/1000), uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+          const services=['Маникюр с покрытием','Маникюр без покрытия','Педикюр'];
+          const dir='Маникюр и педикюр', key='klio-employee-offline-v18';
+          let d;
+          try{d=JSON.parse(localStorage.getItem(key))}catch(e){}
+          if(!d){
+           const shifts=Array.from({length:21},(_,i)=>{const a=new Date(date);a.setDate(a.getDate()+i);return {date:iso(a),start:'10:00',end:'19:00',working:i%4<2};});
+           const items=[['10:30','11:30','Клиент А',services[0]],['13:00','14:00','Клиент Б',services[1]],['16:00','17:30','Клиент В',services[2]]].map((x,i)=>({id:'demo-b'+i,date:day,start:x[0],end:x[1],client:x[2],phone:'',dir,service:x[3],services:[x[3]],spec:me,comment:i===0?'Уточнить цвет покрытия':'',done:0,state:'',history:[]}));
+           d={version:1,items,shifts,leads:[{id:'demo-l1',name:'Клиент Г',phone:'',wdate:day,wtime:'15:00',date:day,status:'new',service:services[0],comment:'Просит нейтральный оттенок',spec:me},{id:'demo-l2',name:'Клиент Д',phone:'',wdate:shifts[1].date,wtime:'12:00',date:day,status:'new',service:services[2],comment:'',spec:me}],messages:[{id:1,sender:ownerId,dest:id,kind:'message',payload:JSON.stringify('Добрый день! Ваши смены на ближайшие дни в личном кабинете.'),ts:now()}],notifications:[{title:'Назначена смена',text:'Сегодня с 10:00 до 19:00',t:now()},{title:'Новая заявка',text:'Клиент Г · маникюр с покрытием',t:now()}]};
+          }
+          const persist=()=>{try{localStorage.setItem(key,JSON.stringify(d))}catch(e){}};
+          const response=(o,status=200)=>Promise.resolve(new Response(JSON.stringify(o),{status,headers:{'Content-Type':'application/json'}}));
+          const ok=o=>response({ok:true,...o}), error=(msg,status=400)=>response({ok:false,err:msg},status);
+          const notify=(title,text)=>d.notifications.unshift({title,text,t:now()});
+          const nativeFetch=window.fetch.bind(window);
+          window.fetch=async (input,opts={})=>{
+           const u=new URL(typeof input==='string'?input:input.url,location.href);
+           let b={};try{b=JSON.parse(opts.body||'{}')}catch(e){}
+           if(u.pathname==='/api/content.json')return response({prices:[{cat:dir,rows:services.map(s=>[s,''])}]});
+           if(u.pathname==='/api/comms.php'){
+             if(b.kind==='message'&&b.to===ownerId){d.messages.push({id:d.messages.length+1,sender:id,dest:ownerId,kind:'message',payload:JSON.stringify(String(b.data||'')),ts:now()});persist();return ok({});}
+             if(b.kind)return error('Демо: доступен только локальный обмен с владельцем');
+             return response({me:id,contacts:[{id:ownerId,name:owner,phone:''}],ice:[],events:d.messages.filter(e=>e.id>Number(u.searchParams.get('after')||0))});
+           }
+           if(u.pathname==='/api/manage.php'){
+           const a=b.action||u.searchParams.get('action');
+           switch(a){
+           case 'whoami':case 'login':return ok({name:me,role:'employee',token:'offline-employee-token'});
+           case 'logout':return ok({});
+           case 'state':return ok({version:d.version,items:Number(u.searchParams.get('since'))===d.version?[]:d.items.filter(x=>x.spec===me),meta:{specialists:[me],master_profiles:[{id,name:me,active:true,configured:true,services:services.map(name=>({dir,name}))}]},deleted:[]});
+           case 'events':return ok({items:[],seq:d.notifications.length});
+           case 'employee_shifts':return ok({shifts:d.shifts});
+           case 'employee_notifications':return ok({rows:d.notifications});
+           case 'leads':return ok({leads:d.leads.filter(x=>x.spec===me)});
+           case 'lead_save':{
+             const prev=d.leads.find(x=>x.id===b.id&&x.spec===me);
+             if(b.id&&!prev)return error('Нет доступа к заявке',403);
+             if(!b.name||!services.includes(b.service)||!b.wdate||!b.wtime)return error('Укажите клиента, услугу, дату и время');
+             const item={id:prev?.id||uid(),name:String(b.name),phone:String(b.phone||''),service:b.service,wdate:b.wdate,wtime:b.wtime,comment:String(b.comment||''),status:prev?.status||'new',spec:me,date:prev?.date||day};
+             d.leads=d.leads.filter(x=>x.id!==item.id).concat(item);notify('Заявка сохранена',item.name+' · '+item.service);persist();return ok({item});
+           }
+           case 'lead_cancel':case 'lead_done':{
+             const x=d.leads.find(x=>x.id===b.id&&x.spec===me);if(!x)return error('Нет доступа к заявке',403);
+             x.status=a==='lead_cancel'?'canceled':'done';notify(a==='lead_cancel'?'Заявка отменена':'Заявка обработана',x.name);persist();return ok({});
+           }
+           case 'save':{
+             const prev=d.items.find(x=>x.id===b.id&&x.spec===me);
+             if(b.id&&!prev)return error('Нет доступа к записи',403);
+             if(!b.client||!services.includes(b.service)||!b.date||!b.start||!b.end||b.start>=b.end)return error('Проверьте поля записи');
+             const shift=d.shifts.find(s=>s.date===b.date&&s.working);
+             const canceled=b.state==='canceled';
+             if(!canceled&&(!shift||b.start<shift.start||b.end>shift.end))return error('Запись должна находиться в пределах вашей смены');
+             if(!canceled&&d.items.some(x=>x.id!==b.id&&x.spec===me&&x.date===b.date&&x.state!=='canceled'&&x.start<b.end&&x.end>b.start))return error('Это время уже занято вашей записью');
+             const item={id:prev?.id||uid(),date:b.date,start:b.start,end:b.end,client:String(b.client),phone:String(b.phone||''),dir,service:b.service,services:[b.service],spec:me,comment:String(b.comment||''),done:b.done?1:0,state:canceled?'canceled':'',history:[]};
+             d.items=d.items.filter(i=>i.id!==item.id).concat(item);d.version++;notify(canceled?'Запись отменена':'Запись сохранена',item.client+' · '+item.start);persist();return ok({item,version:d.version});
+           }
+           default:return error('Доступ запрещён: личный кабинет сотрудника',403);
+           }
+           }
+           if(u.origin===location.origin&&!u.pathname.startsWith('/api/'))return nativeFetch(input,opts);
+           return error('Офлайн-демо: сеть отключена',403);
+          };
+          window.KlioEmployeeDemo={me,services,dir};
+          try{localStorage.setItem('klio_manage',JSON.stringify({token:'offline-employee-token',name:me}));sessionStorage.setItem('klio_employee_token','offline-employee-token')}catch(e){}
+          window.KlioPush={setToken(){},clearToken(){},goHome(){location.href='/app/index.html'}};
+          })();
+          JS
+          for f in demo.js manage/manage.js comms/comms.js; do node --check "android/manage-preview/project/app/src/main/assets/$f"; done
+      - name: Assemble offline APK
+        working-directory: android/manage-preview/project
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Verify isolation and APK signature
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp android/manage-preview/project/app/build/outputs/apk/debug/app-debug.apk dist/Klio-Employee-V18-Offline-Demo.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose dist/Klio-Employee-V18-Offline-Demo.apk
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging dist/Klio-Employee-V18-Offline-Demo.apk > dist/package.txt
+          grep -F "package: name='com.klio.salon.manage.employeeoffline'" dist/package.txt
+          if grep -F 'android.permission.INTERNET' dist/package.txt; then echo 'FAIL: internet permission present'; exit 1; fi
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('app/klio.apk') as old, zipfile.ZipFile('dist/Klio-Employee-V18-Offline-Demo.apk') as new:
+              assert new.testzip() is None
+              for n in old.namelist():
+                  if n.startswith('assets/app/img/') and not n.endswith('/'): assert old.read(n)==new.read(n),n
+              assert 'ОФЛАЙН' in new.read('assets/app/manage.html').decode()
+              assert b'offline-employee-token' in new.read('assets/demo.js')
+              for n in ['assets/manage/finance.js','assets/manage/finance.css','assets/admin/index.html']: assert n not in new.namelist(),n
+              assert 'Мой кабинет' in new.read('assets/app/index.html').decode()
+          print('PASS: original images, offline marker, employee API and no owner module assets')
+          PY
+          sha256sum dist/Klio-Employee-V18-Offline-Demo.apk > dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Klio-Employee-V18-Offline-Demo
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14

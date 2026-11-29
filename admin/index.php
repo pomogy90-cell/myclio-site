@@ -916,7 +916,9 @@ if ($page === 'salon' || $page === 'specialists') {
          '<link rel="stylesheet" href="/manage/finance.css?v=1">',
          '<link rel="stylesheet" href="/app/profile.css"><script src="/app/photo.js"></script>',
          '<script src="/manage/finance.js?v=2"></script>',
-         '<script src="/manage/manage.js?v=access-1"></script>';
+         '<script src="/manage/manage.js?v=access-1"></script>',
+         '<link rel="stylesheet" href="/comms/comms.css?v=2">',
+         '<script defer src="/comms/comms.js?v=2"></script>';
 }
 
 /* ================= ИНТЕГРАЦИЯ DIKIDI → Google Calendar → CRM (ТЗ №4, §8) ================= */

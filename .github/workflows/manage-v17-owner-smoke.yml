@@ -1,0 +1,61 @@
+name: CLIO owner APK Android smoke
+on:
+  push:
+    branches: [build/manage-v17-owner-v18]
+    paths: ['.github/workflows/manage-v17-owner-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Klio-Owner-V18-V17-Base
+          path: apk
+          run-id: 46266877119
+          github-token: ${{ github.token }}
+      - name: Enable KVM
+        run: |
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            adb install -g apk/Klio-Owner-V18-V17-Base.apk
+            adb shell am start -W -n com.klio.salon.manage.ownerpreview/com.klio.salon.manage.MainActivity
+            mkdir -p smoke
+            sleep 12
+            adb shell uiautomator dump /sdcard/home.xml
+            adb pull /sdcard/home.xml smoke/home.xml
+            adb exec-out screencap -p > smoke/home.png
+            python3 -c "import xml.etree.ElementTree as E; t=E.parse('smoke/home.xml'); s=' '.join(n.get('text','')+' '+n.get('content-desc','') for n in t.iter('node')); print(s); assert 'Место, где о тебе' in s or 'Популярное' in s; assert 'Открываем панель' not in s"
+            python3 -c "import xml.etree.ElementTree as E,re,subprocess; t=E.parse('smoke/home.xml'); n=next(n for n in t.iter('node') if n.get('text')=='Ещё' or n.get('content-desc')=='Ещё'); x,y,X,Y=map(int,re.findall(r'\d+',n.get('bounds'))); subprocess.run(['adb','shell','input','tap',str((x+X)//2),str((y+Y)//2)],check=True)"
+            sleep 3
+            adb shell uiautomator dump /sdcard/menu.xml
+            adb pull /sdcard/menu.xml smoke/menu.xml
+            adb exec-out screencap -p > smoke/menu.png
+            python3 -c "import xml.etree.ElementTree as E,re,subprocess; t=E.parse('smoke/menu.xml'); n=next(n for n in t.iter('node') if 'Управление салоном' in n.get('text','') or 'Управление салоном' in n.get('content-desc','')); x,y,X,Y=map(int,re.findall(r'\d+',n.get('bounds'))); subprocess.run(['adb','shell','input','tap',str((x+X)//2),str((y+Y)//2)],check=True)"
+            sleep 8
+            adb shell uiautomator dump /sdcard/crm.xml
+            adb pull /sdcard/crm.xml smoke/crm.xml
+            adb exec-out screencap -p > smoke/crm.png
+            python3 -c "import xml.etree.ElementTree as E; t=E.parse('smoke/crm.xml'); s=' '.join(n.get('text','')+' '+n.get('content-desc','') for n in t.iter('node')); print(s); assert 'Пароль' in s or 'пароль' in s or 'Войти' in s; assert 'Открываем управление' not in s"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: owner-smoke-screens
+          path: smoke/
+          if-no-files-found: warn
+          retention-days: 14

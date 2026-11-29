@@ -1,0 +1,46 @@
+name: Build CLIO employee staging APK
+on:
+  push:
+    branches: [build/employee-v18-staging]
+permissions:
+  contents: read
+jobs:
+  employee:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;34.0.0 platform-tools'
+      - name: Copy original icon
+        run: |
+          mkdir -p android/klio-employee-preview/app/src/main/res/drawable
+          cp android/klio-owner/app/src/main/res/drawable/ic_launcher.png android/klio-employee-preview/app/src/main/res/drawable/ic_launcher.png
+      - name: Assemble test application
+        working-directory: android/klio-employee-preview
+        run: gradle --no-daemon :app:assembleDebug :app:lintDebug
+      - name: Verify package and staging endpoint
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp android/klio-employee-preview/app/build/outputs/apk/debug/app-debug.apk dist/Klio-Employee-V18-Staging.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose dist/Klio-Employee-V18-Staging.apk
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging dist/Klio-Employee-V18-Staging.apk > dist/package.txt
+          grep -F "package: name='com.klio.salon.employee.preview'" dist/package.txt
+          curl -fsS --max-time 20 https://ca904736.tw1.ru/source-revision.txt > dist/server-revision.txt
+          curl -fsS --max-time 20 https://ca904736.tw1.ru/employee/ >/dev/null
+          sha256sum dist/Klio-Employee-V18-Staging.apk > dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Klio-Employee-V18-Staging
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14

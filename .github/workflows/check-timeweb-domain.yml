@@ -1,0 +1,24 @@
+name: Check CLIO test domain
+on:
+  push:
+    branches: [diagnostics/timeweb-domain-20261129]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check public DNS HTTPS and deployment marker
+        shell: bash
+        run: |
+          host=ca904736.tw1.ru
+          getent ahostsv4 "$host" || true
+          for path in / /source-revision.txt /admin/ /app/manage.html; do
+            echo "=== https://$host$path ==="
+            out=$(mktemp)
+            if curl --silent --show-error --connect-timeout 5 --max-time 10 -o "$out" -w 'HTTP %{http_code}; TLS verify %{ssl_verify_result}\n' "https://$host$path"; then
+              python3 -c 'import sys,re; s=open(sys.argv[1],errors="replace").read(); print("Title:", re.search(r"<title[^>]*>(.*?)</title>",s,re.I|re.S).group(1)[:160] if re.search(r"<title[^>]*>(.*?)</title>",s,re.I|re.S) else "(none)"); print("Revision:",s.strip() if re.fullmatch(r"[a-f0-9]{40}\s*",s) else "none"); print("V18 mobile code:", "kl-mobile-ui-script" in s); print("V18 login fields:", bool(re.search(r"name=[\\\"\x27]login",s,re.I)))' "$out"
+            fi
+            rm -f "$out"
+          done

@@ -18,12 +18,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Android SDK
-        shell: bash
+      - name: Install Android command-line tools and SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;34.0.0 platform-tools'
+      - name: Verify SDK
         run: |
-          set +o pipefail
-          yes | sdkmanager --licenses >/dev/null
-          sdkmanager 'platforms;android-35' 'build-tools;34.0.0'
+          sdkmanager --version
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+          test -x "$ANDROID_HOME/build-tools/34.0.0/apksigner"
       - name: Build and lint original owner project
         working-directory: android/owner-preview
         run: gradle --no-daemon :app:assembleDebug :app:lintDebug

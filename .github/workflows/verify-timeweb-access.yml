@@ -1,0 +1,44 @@
+name: Verify actual Timeweb staging access
+on:
+  push:
+    branches: [diagnostics/timeweb-access-20261129]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 3
+    env:
+      FTP_HOST: ${{ secrets.STAGING_FTP_HOST }}
+      FTP_PORT: ${{ secrets.STAGING_FTP_PORT }}
+      FTP_USER: ${{ secrets.STAGING_FTP_USER }}
+      FTP_PASSWORD: ${{ secrets.STAGING_FTP_PASSWORD }}
+      FTP_PATH: ${{ secrets.STAGING_DEPLOY_PATH }}
+    steps:
+      - name: Check public staging HTTPS
+        run: |
+          for path in / /app/manage.html /admin/ /source-revision.txt /deploy-info.txt; do
+            printf '%s: ' "$path"
+            curl --silent --show-error --connect-timeout 5 --max-time 10 -o /dev/null -w 'HTTP %{http_code}; TLS %{ssl_verify_result}\n' "https://ca904736.tw1.ru$path" || true
+          done
+      - name: Check secret presence and authenticated FTPS read
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=0
+          for n in FTP_HOST FTP_PORT FTP_USER FTP_PASSWORD FTP_PATH; do
+            if [[ -z "${!n:-}" ]]; then echo "$n: MISSING"; missing=1; else echo "$n: PRESENT"; fi
+          done
+          if [[ "$missing" != 0 ]]; then exit 1; fi
+          if [[ "$FTP_HOST" != 'vh480.timeweb.ru' || "$FTP_PORT" != 21 || "$FTP_PATH" != / ]]; then
+            echo 'Unexpected host, port or path; refusing connection'; exit 1
+          fi
+          if [[ "$FTP_USER" != ca904736_staging ]]; then echo 'Not the documented staging account'; exit 1; fi
+          umask 077
+          marker=$(mktemp)
+          trap 'rm -f "$marker"' EXIT
+          curl --silent --show-error --ssl-reqd --connect-timeout 8 --max-time 20 --user "$FTP_USER:$FTP_PASSWORD" "ftp://$FTP_HOST:$FTP_PORT/.klio-env" -o "$marker"
+          if [[ "$(cat "$marker")" != staging ]]; then echo 'Staging marker mismatch; refusing further access'; exit 1; fi
+          echo 'PASS: authenticated FTPS and staging marker; no files changed'
+          curl --silent --show-error --ssl-reqd --connect-timeout 8 --max-time 20 --user "$FTP_USER:$FTP_PASSWORD" --list-only "ftp://$FTP_HOST:$FTP_PORT/" | grep -Ex 'index.html|index.htm|app|admin|api|source-revision.txt|deploy-info.txt|comms|manage|employee' || true

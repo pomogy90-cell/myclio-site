@@ -3,7 +3,7 @@ import base64,gzip,json,hashlib,zipfile,shutil,re
 ROOT=Path(__file__).resolve().parents[2]
 HERE=Path(__file__).resolve().parent
 OUT=HERE/'project'
-HOST='test.ca904736.tw1.ru'
+HOST='ca904736.tw1.ru'
 ORIGIN='https://'+HOST
 sha=lambda b:hashlib.sha256(b).hexdigest()
 raw=gzip.decompress(base64.b64decode((HERE/'original-source.json.gz.b64').read_text()))
@@ -119,8 +119,8 @@ import java.io.InputStream;
 import java.io.ByteArrayInputStream;
 import org.json.JSONObject;''')
 t=t.replace('    private WebView web;','''    private WebView web;
-    private static final String ORIGIN = "https://test.ca904736.tw1.ru";
-    private static final String HOST = "test.ca904736.tw1.ru";
+    private static final String ORIGIN = "https://ca904736.tw1.ru";
+    private static final String HOST = "ca904736.tw1.ru";
     private static final String HOME = ORIGIN + "/app/index.html";
     private static final String CRM = ORIGIN + "/app/manage.html";
     private PermissionRequest microphone;

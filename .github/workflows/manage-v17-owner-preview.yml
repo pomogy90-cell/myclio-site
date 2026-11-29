@@ -45,7 +45,7 @@ jobs:
           assert b.testzip() is None
           original=a.read('assets/app/index.html')
           updated=b.read('assets/app/index.html')
-          assert updated.replace(b'https://test.ca904736.tw1.ru',b'https://myclio.ru')==original
+          assert updated.replace(b'https://ca904736.tw1.ru',b'https://myclio.ru')==original
           images=[n for n in a.namelist() if n.startswith('assets/app/img/') and not n.endswith('/')]
           assert len(images)==11,images
           for n in images: assert a.read(n)==b.read(n),n
@@ -58,7 +58,7 @@ jobs:
       - name: Check staging HTTPS without credentials
         shell: bash
         run: |
-          if curl --fail --silent --show-error --max-time 12 https://test.ca904736.tw1.ru/source-revision.txt -o /tmp/clio-revision; then
+          if curl --fail --silent --show-error --max-time 12 https://ca904736.tw1.ru/source-revision.txt -o /tmp/clio-revision; then
             if grep -Eq '^[0-9a-f]{40}$' /tmp/clio-revision; then
               echo "HTTPS source marker: $(cat /tmp/clio-revision)" | tee dist/staging-status.txt
             else

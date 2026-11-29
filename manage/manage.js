@@ -11,7 +11,7 @@ var CONTENT = root.dataset.content || '/api/content.json';
 var WORK_START = 10, WORK_END = 21;
 
 var S = {
-  token: null, name: '', panel: false,
+  token: null, name: '', role: '', panel: false,
   version: 0, items: {}, meta: {specialists: []}, dirs: [],
   view: 'cal', calMode: 'day', date: todayStr(),
   fSpec: '', fDir: '', bal: {mode:'today', from:'', to:'', fSpec:'', fPay:'', group:'svc'},
@@ -181,17 +181,17 @@ function renderLogin(err){
   root.innerHTML =
     '<div class="mng-login"><div class="logo">КЛИО</div><div class="sub">Управление салоном · вход для команды</div>' +
     (err ? '<div class="mng-err">' + esc(err) + '</div>' : '') +
-    '<label class="mng-lbl">Код доступа (пароль админ-панели)</label>' +
+    '<label class="mng-lbl">Пароль владельца</label>' +
     '<input class="mng-inp" type="password" id="mngCode" autocomplete="off" placeholder="Код доступа">' +
-    '<label class="mng-lbl">Ваше имя (видно в истории действий)</label>' +
-    '<input class="mng-inp" type="text" id="mngName" maxlength="40" placeholder="Например: Мария">' +
+    '<label class="mng-lbl">Логин владельца</label>' +
+    '<input class="mng-inp" type="text" id="mngName" maxlength="40" placeholder="Логин" autocomplete="username">' +
     '<button class="mng-btn gold" id="mngGo" style="width:100%;margin-top:20px;padding:13px">Войти</button></div>';
   var go = function(){
-    var code = document.getElementById('mngCode').value.trim();
+    var code = document.getElementById('mngCode').value;
     var name = document.getElementById('mngName').value.trim();
     if (!code || !name) { renderLogin('Введите код доступа и имя.'); return; }
-    api(null, {action:'login', code:code, name:name, src:appSrc()}).then(function(j){
-      S.token = j.token; S.name = j.name;
+    api(null, {action:'login', password:code, login:name, audience:'management'}).then(function(j){
+      S.token = j.token; S.name = j.name; S.role=j.role;
       try { localStorage.setItem('klio_manage', JSON.stringify({token:S.token, name:S.name})); } catch(e){}
       boot();
     }).catch(function(e){ renderLogin(e.msg || 'Ошибка входа'); });
@@ -199,30 +199,13 @@ function renderLogin(err){
   document.getElementById('mngGo').onclick = go;
   document.getElementById('mngName').onkeydown = function(e){ if (e.key === 'Enter') go(); };
 }
-function askName(){
-  /* админка: имя спрашиваем один раз, привязываем к токену */
-  var nm = '';
-  try { nm = localStorage.getItem('klio_manage_name') || ''; } catch(e){}
-  if (nm) { S.name = nm; api(null, {action:'bind', name:nm}).then(boot).catch(function(){ boot(); }); return; }
-  root.innerHTML =
-    '<div class="mng-login"><div class="logo">КЛИО</div><div class="sub">Как вас подписывать в истории действий?</div>' +
-    '<label class="mng-lbl">Ваше имя</label>' +
-    '<input class="mng-inp" type="text" id="mngName2" maxlength="40" placeholder="Например: Мария">' +
-    '<button class="mng-btn gold" id="mngGo2" style="width:100%;margin-top:20px;padding:13px">Сохранить и войти</button></div>';
-  document.getElementById('mngGo2').onclick = function(){
-    var name = document.getElementById('mngName2').value.trim();
-    if (!name) return;
-    S.name = name;
-    try { localStorage.setItem('klio_manage_name', name); } catch(e){}
-    api(null, {action:'bind', name:name}).then(boot).catch(function(){ boot(); });
-  };
-}
 function doLogout(silent){
   if (!silent && S.token) api(null, {action:'logout'}).catch(function(){});
   S.token = null;
   try { localStorage.removeItem('klio_manage'); } catch(e){}
   clearInterval(S.timer);
-  if (S.panel) { askName(); } else renderLogin();
+  S.role=''; S.items={}; S.cash={};
+  if (S.panel) { root.innerHTML='<div class="mng-empty">Сеанс завершён. Обновите страницу для повторного входа.</div>'; } else renderLogin();
 }
 
 /* ---------- загрузка и синхронизация ---------- */
@@ -235,6 +218,7 @@ function handleDeepLink(){
   try {
     var q = new URLSearchParams(location.search);
     var open = q.get('open');
+    if(open==='specialists'||q.get('p')==='specialists'){S.view='spec';renderShell();return;}
     if (!open) return;
     if (open === 'hist') { S.view = 'hist'; renderShell(); return; }
     if (open.indexOf('lead:') === 0) {
@@ -251,6 +235,7 @@ function handleDeepLink(){
   } catch(e){}
 }
 function boot(){
+  if(S.role!=='owner'&&S.role!=='administrator'){doLogout(true);return;}
   root.innerHTML = '<div class="mng-empty">Загружаем данные…</div>';
   pushBridge();
   var pContent = fetch(CONTENT).then(function(r){ return r.json(); }).catch(function(){ return {prices:[]}; });
@@ -308,6 +293,7 @@ function poll(){
       if (cs !== S.cashStamp) {
         S.cashStamp = cs; S.cash = j.cash;
         if (S.view === 'bal') renderBal();
+         if (S.view === 'finance' && window.KlioFinance) window.KlioFinance.changed();
       }
     }
     var changed = j.items || [];
@@ -382,7 +368,7 @@ function unfinishedList(){
   return out;
 }
 function viewTitle(){
-  return {cal:'Журнал', leads:'Заявки', bal:'Баланс', hist:'История действий', spec:'Специалисты', notif:'Уведомления'}[S.view] || 'Журнал';
+  return {cal:'Журнал', leads:'Заявки', bal:'Баланс', hist:'История действий', finance:'Финансовый учёт', spec:'Специалисты', notif:'Уведомления'}[S.view] || 'Журнал';
 }
 function updateBadges(){
   /* нижняя навигация: заявки + незавершённые */
@@ -403,6 +389,7 @@ function updateBadges(){
   }
 }
 function renderShell(){
+  if(S.view==='finance'&&S.role!=='owner') S.view='cal';
   root.classList.remove('hasovl');
   root.innerHTML =
     '<div class="mng-off" id="mngOff">Нет соединения — изменения не сохраняются. Проверьте интернет.</div>' +
@@ -423,6 +410,7 @@ function renderShell(){
       '<button class="mng-bni' + (S.view==='leads'?' on':'') + '" data-v="leads">' + IC.inbox + '<span>Заявки</span></button>' +
       '<button class="mng-bni' + (S.view==='bal'?' on':'') + '" data-v="bal">' + IC.bal + '<span>Баланс</span></button>' +
       '<button class="mng-bni' + (S.view==='hist'?' on':'') + '" data-v="hist">' + IC.hist + '<span>История</span></button>' +
+      (S.role==='owner' ? '<button class="mng-bni' + (S.view==='finance'?' on':'') + '" data-v="finance"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 20h16M6 17v-6m6 6V5m6 12v-9"/></svg><span>Учёт</span></button>' : '') +
     '</nav>';
   Array.prototype.forEach.call(root.querySelectorAll('.mng-bni'), function(b){
     b.onclick = function(){ S.view = b.dataset.v; renderShell(); };
@@ -448,6 +436,7 @@ function renderShell(){
   else if (S.view === 'bal') renderBal();
   else if (S.view === 'leads') renderLeads();
   else if (S.view === 'hist') renderHist();
+  else if (S.view === 'finance' && S.role==='owner') window.KlioFinance.mount(document.getElementById('mngBody'),api,toast);
   else if (S.view === 'notif') renderNotif();
   else renderSpecs();
   updateBadges();
@@ -456,6 +445,7 @@ function renderShell(){
 function refreshViews(){
   if (S.view === 'cal') renderCal(true);
   else if (S.view === 'bal') renderBal(true);
+  else if (S.view === 'finance' && window.KlioFinance) window.KlioFinance.changed();
 }
 function menuSheet(){
   var old = document.getElementById('mngSheet'); if (old) old.remove();
@@ -465,6 +455,7 @@ function menuSheet(){
     '<h3>Меню</h3>' +
     '<div style="color:var(--mut);font-size:13px;margin-bottom:6px">Вы вошли как <b style="color:var(--wine)">' + esc(S.name || '—') + '</b> · все действия подписываются этим именем</div>' +
     '<button class="mng-menurow" id="mshSpec">' + IC.users + 'Специалисты салона</button>' +
+    '<button class="mng-menurow" data-klio-comms>'+IC.bell+'Сообщения и звонки</button>' +
     '<button class="mng-menurow" id="mshNf">' + IC.bell + 'Уведомления</button>' +
     '<button class="mng-menurow" id="mshHist">' + IC.hist + 'История действий</button>' +
     '<button class="mng-menurow danger" id="mshOut">' + IC.out + 'Выйти из модуля</button>' +
@@ -544,7 +535,7 @@ function masterProfiles(){
 }
 function masterAllows(p,dir,names){
   if(!p.active)return false;
-  if(!p.configured)return !Array.isArray(S.meta.master_profiles);
+  if(!p.configured)return true;
   return names.length ? names.every(function(n){return p.services.some(function(x){return x.dir===dir&&x.name===n;});}) : p.services.some(function(x){return x.dir===dir;});
 }
 function svcLine(it){ return (it.services && it.services.length) ? it.services.join(' + ') : (it.service || ''); }
@@ -2367,7 +2358,8 @@ function renderNotif(){
 /* ================= СПЕЦИАЛИСТЫ ================= */
 function renderSpecs(){
   var body=document.getElementById('mngBody');
-  var draft=masterProfiles().map(function(p){return {id:p.id||'',name:p.name,active:p.active!==false,services:(p.services||[]).map(function(s){return {dir:s.dir,name:s.name};})};});
+  KlioPhoto.roster(masterProfiles());
+  var draft=masterProfiles().map(function(p){return {id:p.id||'',legacy:p.configured===false,name:p.name,active:p.active!==false,services:(p.services||[]).map(function(s){return {dir:s.dir,name:s.name};})};});
   var dirs=S.dirs.filter(function(d){return d.cat!==SOL_DIR;});
   var version=S.meta.v||0;
   body.innerHTML='<div style="max-width:680px"><p style="color:var(--mut);font-size:13px">Назначьте мастеру услуги из действующего прайса. Сайт и приложение используют этот список. Отключение не удаляет историю.</p><div id="spRows"></div><button class="mng-btn sm" id="spAdd">+ Добавить специалиста</button><div style="margin-top:18px"><button class="mng-btn gold" id="spSave">Сохранить список</button></div></div>';
@@ -2378,6 +2370,7 @@ function renderSpecs(){
     draft.forEach(function(p,i){
       var card=document.createElement('section'); card.style.cssText='border:1px solid #e4d9c8;border-radius:12px;padding:12px;margin:0 0 12px;';
       card.innerHTML='<label class="mng-lbl">Имя специалиста</label><input class="mng-inp sp-name" maxlength="40" value="'+esc(p.name)+'" placeholder="Имя специалиста"><label style="display:block;margin:10px 0"><input type="checkbox" class="sp-active" '+(p.active?'checked':'')+'> Принимает клиентов</label><div class="sp-cats"></div>'+(!p.id&&!S.meta.specialists.includes(p.name)?'<button class="mng-btn sm sp-remove">Убрать новую карточку</button>':'');
+      KlioPhoto.editor(card,p,S.token);
       card.querySelector('.sp-name').oninput=function(){p.name=this.value;};
       card.querySelector('.sp-active').onchange=function(){p.active=this.checked;};
       var remove=card.querySelector('.sp-remove'); if(remove)remove.onclick=function(){draft.splice(i,1);render();};
@@ -2398,11 +2391,15 @@ function renderSpecs(){
     });
   }
   render();
-  document.getElementById('spAdd').onclick=function(){draft.push({id:'',name:'',active:true,services:[]});render();};
+  document.getElementById('spAdd').onclick=function(){draft.push({id:'',name:'',active:true,services:[]});render();host.lastElementChild.querySelector('.sp-name').focus();};
   document.getElementById('spSave').onclick=function(){
-    if(draft.some(function(p){return !p.name.trim()||(p.active&&!p.services.length);})){toast('Укажите имя и услуги каждого активного специалиста');return;}
+    if(draft.some(function(p){return !p.name.trim()||(p.active&&!p.legacy&&!p.services.length);})){toast('Укажите имя и услуги каждого активного специалиста');return;}
     var btn=this;btn.disabled=true;
-    api(null,{action:'save_meta',meta_v:version,master_profiles:draft}).then(function(j){S.meta=j.meta;toast('Список сохранён');renderSpecs();}).catch(function(e){btn.disabled=false;toast(e.msg||'Не сохранилось');});
+    api(null,{action:'save_meta',meta_v:version,master_profiles:draft.map(({id,name,active,services})=>({id,name,active,services}))}).then(async function(j){
+      S.meta=j.meta;KlioPhoto.roster(masterProfiles());version=S.meta.v;
+      for(const row of draft){if(!row.id){row.id=masterProfiles().find(p=>p.name===row.name.trim()).id;row.newCard=true;}
+        if((row.newCard||row.cardDirty)&&row._card){const saved=await KlioPhoto.access(row.id,row._card,S.token);row._card.version=saved.version;row.newCard=false;row.cardDirty=false;}}
+      toast('Список сохранён');renderSpecs();}).catch(function(e){btn.disabled=false;toast(e.msg||'Не сохранилось');});
   };
 }
 
@@ -2421,15 +2418,14 @@ if (root.dataset.token) {
   S.panel = true;
   S.token = root.dataset.token;
   api('action=whoami').then(function(j){
-    if (j.name) { S.name = j.name; boot(); }
-    else askName();
+    S.name=j.name; S.role=j.role; if(S.role==='owner'||S.role==='administrator')boot();else doLogout(true);
   }).catch(function(){ renderLogin('Не удалось проверить доступ. Обновите страницу.'); });
 } else {
   var saved = null;
   try { saved = JSON.parse(localStorage.getItem('klio_manage') || 'null'); } catch(e){}
   if (saved && saved.token) {
     S.token = saved.token; S.name = saved.name || '';
-    api('action=whoami').then(function(j){ S.name = j.name || S.name; boot(); }).catch(function(e){
+    api('action=whoami').then(function(j){ S.name = j.name; S.role=j.role; if(S.role==='owner')boot();else doLogout(true); }).catch(function(e){
       if (e && e.auth) renderLogin(); else renderLogin('Нет соединения. Попробуйте позже.');
     });
   } else renderLogin();

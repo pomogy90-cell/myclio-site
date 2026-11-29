@@ -54,7 +54,8 @@ function klio_assignment_ok($meta,$name,$dir,$services) {
     if ($dir==='Солярий') return in_array($name,['Солярий синий','Солярий оранжевый'],true);
     if (!isset($meta['master_profiles'])) return true; // legacy CRM before migration
     $p=klio_find_master(klio_profiles($meta),$name);
-    if (!$p || empty($p['active']) || empty($p['configured'])) return false;
+    if (!$p || empty($p['active'])) return false;
+    if (empty($p['configured'])) return true;
     foreach ($services as $s) if (!klio_has_service($p,$dir,$s)) return false;
     return true;
 }

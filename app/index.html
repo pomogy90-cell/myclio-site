@@ -183,7 +183,7 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', function(){ navigator.serviceWorker.register('sw.js').catch(function(){}); });
 }
 </script>
-</head>
+<link rel="stylesheet" href="/app/profile.css"><script src="/app/photo.js"></script></head>
 <body>
 
 <div class="shell">
@@ -336,7 +336,7 @@ function matches(category,s){
 }
 function refresh(){
  if(pending)return pending;
- pending=fetch('https://test.ca904736.tw1.ru/api/masters.php',{cache:'no-store'}).then(function(r){if(!r.ok)throw Error('catalog');return r.json();}).then(function(j){if(!j.ok||!Array.isArray(j.services)||!Array.isArray(j.masters))throw Error('catalog');data=j;return true;}).catch(function(){data={services:[],masters:[]};return false;}).finally(function(){pending=null;});return pending;
+ pending=fetch((location.protocol==='file:'?'https://test.ca904736.tw1.ru':'')+'/api/masters.php',{cache:'no-store'}).then(function(r){if(!r.ok)throw Error('catalog');return r.json();}).then(function(j){if(!j.ok||!Array.isArray(j.services)||!Array.isArray(j.masters))throw Error('catalog');data=j;return true;}).catch(function(){data={services:[],masters:[]};return false;}).finally(function(){pending=null;});return pending;
 }
 function rows(category,id){return data.services.filter(function(s){return matches(category,s)&&(!id||data.masters.some(function(m){return m.id===id&&m.services.some(function(x){return x.dir===s.dir&&x.name===s.name;});}));});}
 function masters(category,row){return data.masters.filter(function(m){return m.services.some(function(s){return row?s.dir===row.dir&&s.name===row.name:matches(category,s);});});}
@@ -436,7 +436,7 @@ function chipsHTML(sel){return ALL.map(n=>`<button class="chip${n===sel?' on':''
 function detailFor(mSel){return $(mSel.replace('Masters','Detail'));}
 function mastersHTML(svc,sel,row){
  const items=[{id:'',name:svc==='Солярий'?'Без мастера':'Любой мастер'},...KlioBooking.masters(svc,row)];
- return items.map(m=>'<button type="button" class="mchip'+(m.id===sel?' on':'')+'" data-id="'+escBooking(m.id)+'" data-m="'+escBooking(m.name)+'"><span class="ma">'+(m.id?escBooking(m.name[0]):'★')+'</span><span>'+escBooking(m.name)+'</span></button>').join('');
+ return items.map(m=>'<button type="button" class="mchip'+(m.id===sel?' on':'')+'" data-id="'+escBooking(m.id)+'" data-m="'+escBooking(m.name)+'"><span class="ma">'+(m.id?escBooking(m.name[0]):'★')+'</span><span>'+escBooking(m.name)+'</span></button>'+(m.id?KlioPhoto.card(m.name,m.id):'')).join('');
 }
 function selService(boxSel,mSel,name,preserve=false){
  $$(boxSel+' .chip').forEach(c=>c.classList.toggle('on',c.dataset.n===name));
@@ -497,8 +497,8 @@ function bookSum(chipBox,mBox,dSel,tSel){
   const tv=$(tSel).value;
   return '<b>'+escBooking(svc)+'</b><br>'+escBooking(m)+' · '+fmtDate($(dSel).value)+(tv?', '+tv:'');
 }
-const API='https://test.ca904736.tw1.ru/api/lead';
-const RATING_URL='https://test.ca904736.tw1.ru/api/rating.json';
+const API=(location.protocol==='file:'?'https://test.ca904736.tw1.ru':'')+'/api/lead';
+const RATING_URL=(location.protocol==='file:'?'https://test.ca904736.tw1.ru':'')+'/api/rating.json';
 /* рейтинг Яндекс.Карт: один файл на сервере, кэш 6 ч, при сбое остаются значения из вёрстки */
 function pluralN(n,f1,f2,f5){ n=Math.abs(n)%100; const d=n%10; if(n>10&&n<20) return f5; if(d>1&&d<5) return f2; if(d===1) return f1; return f5; }
 function applyRating(r,c){
@@ -511,7 +511,7 @@ function applyRating(r,c){
   if(cnt) cnt.textContent=c+' '+pluralN(c,'отзыв','отзыва','отзывов')+' гостей';
 }
 /* прайс и абонементы: тот же файл /api/content.json, что редактируется в админке */
-const CONTENT_URL='https://test.ca904736.tw1.ru/api/content.json';
+const CONTENT_URL=(location.protocol==='file:'?'https://test.ca904736.tw1.ru':'')+'/api/content.json';
 function applyContent(j){
   if(!j) return;
   if(Array.isArray(j.prices)&&j.prices.length) DATA.prices=j.prices;

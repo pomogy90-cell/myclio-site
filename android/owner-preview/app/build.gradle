@@ -1,0 +1,22 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.klio.salon.owner'
+    compileSdk 35
+    buildToolsVersion '34.0.0'
+    defaultConfig {
+        applicationId "com.klio.salon.owner.preview"
+        minSdk 24
+        targetSdk 34
+        versionCode 18
+        versionName "1.18-preview"
+    }
+    buildTypes {
+        release { minifyEnabled false; shrinkResources false }
+        debug {}
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    lint { abortOnError true; checkReleaseBuilds false }
+}

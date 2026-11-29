@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "492647593643",
+    "project_id": "klio-salon",
+    "storage_bucket": "klio-salon.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:492647593643:android:ecd41aed02f7577c8b29ee",
+        "android_client_info": {
+          "package_name": "com.klio.salon.manage"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC2kA7MZ3mXXLKRrkvHBtsLyIzBSVAS8J8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>КЛИО · Владелец</title>
+<meta http-equiv="refresh" content="0; url=https://myclio.ru/admin/?src=app">
+<style>body{background:#efe8dc;color:#2e2721;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;text-align:center}</style>
+</head>
+<body>
+<div>
+<div style="font-size:26px;letter-spacing:.12em;color:#a9832f;margin-bottom:10px">КЛИО</div>
+<div id="st">Открываем панель владельца…</div>
+</div>
+<script>
+/* панель администратора загружается с сервера: свежий код без пересборки APK */
+setTimeout(function(){
+  document.getElementById('st').innerHTML = 'Не удалось открыть панель.<br><small>Проверьте интернет и попробуйте ещё раз.</small>';
+}, 12000);
+location.replace('https://myclio.ru/admin/?src=app');
+</script>
+</body>
+</html>

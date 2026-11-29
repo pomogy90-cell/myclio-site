@@ -1,0 +1,60 @@
+plugins {
+    id 'com.android.application'
+    id 'com.google.gms.google-services'
+}
+
+android {
+    namespace 'com.klio.salon.manage'
+    compileSdk 35
+    buildToolsVersion '34.0.0'
+
+    defaultConfig {
+        applicationId "com.klio.salon.manage"
+        minSdk 24
+        targetSdk 34
+        versionCode 7
+        versionName "2.4"
+    }
+
+    // Подпись боевого APK выполняется через защищённый процесс сборки (ключ не передаётся).
+    // Для тестовых сборок используйте стандартный debug-ключ Android Studio
+    // или добавьте свой signingConfigs с СОБСТВЕННЫМ ключом.
+    // CI-подпись: если заданы env KEYSTORE_FILE/KEYSTORE_PASSWORD/KEY_ALIAS/KEY_PASSWORD,
+    // release подписывается ключом из защищённого хранилища секретов GitHub (environment production).
+    // Без них release остаётся неподписанным, и CI подписывает его отладочным ключом (тестовые APK).
+    signingConfigs {
+        if (System.getenv('KEYSTORE_FILE')) {
+            ci {
+                storeFile file(System.getenv('KEYSTORE_FILE'))
+                storePassword System.getenv('KEYSTORE_PASSWORD')
+                keyAlias System.getenv('KEY_ALIAS')
+                keyPassword System.getenv('KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            if (System.getenv('KEYSTORE_FILE')) {
+                signingConfig signingConfigs.ci
+            }
+        }
+        debug {
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    lint { abortOnError false; checkReleaseBuilds false }
+}
+
+tasks.whenTaskAdded { t ->
+    if (t.name.startsWith('lintVital')) { t.enabled = false }
+}
+
+dependencies {
+    implementation platform('com.google.firebase:firebase-bom:33.5.1')
+    implementation 'com.google.firebase:firebase-messaging'
+}

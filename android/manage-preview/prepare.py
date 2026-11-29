@@ -170,6 +170,8 @@ t=t.replace('    private WebView web;','''    private WebView web;
         if (p.contains("..") || p.contains("\\\\")) return blocked();
         // The APK controls its own asset cache; a stale service worker must not override CRM.
         if ("/app/sw.js".equals(p)) return blocked();
+        // Always use the current isolated communication signaling client.
+        if (p.startsWith("/comms/")) return null;
         if (!(p.matches("/app/(index\\\\.html|manage\\\\.html|photo\\\\.js|profile\\\\.css|icon-[0-9]+\\\\.png|apple-touch-icon\\\\.png|manifest\\\\.webmanifest|img/[A-Za-z0-9_.-]+)") ||
               p.matches("/(manage|comms)/[A-Za-z0-9_.-]+") ||
               p.matches("/img/[A-Za-z0-9_.-]+") || p.equals("/booking-catalog.js"))) return null;

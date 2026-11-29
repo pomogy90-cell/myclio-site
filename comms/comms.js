@@ -1,8 +1,8 @@
 (() => {
   'use strict';
-  let token, cursor, identity, contacts=[], events=[], ice=[], peer, call, timer, pc, stream, incoming, candidates=[], overlay, polling=false;
+  let token, cursor, identity, contacts=[], events=[], ice=[], peer, call, timer, pc, stream, incoming, candidates=[], overlay, polling=false, pendingLocal=[], announced=false;
   const media=new Audio(); media.autoplay=true;
-  function account(){return sessionStorage.getItem('klio_employee_token') || document.querySelector('#klioManage')?.dataset.token || JSON.parse(localStorage.getItem('klio_manage')||'{}').token;}
+  function account(){try{return location.pathname.startsWith('/employee/')?sessionStorage.getItem('klio_employee_token'):document.querySelector('#klioManage')?.dataset.token || JSON.parse(localStorage.getItem('klio_manage')||'{}').token;}catch(e){return null;}}
   async function api(body) {
     const url='/api/comms.php'+(!body&&cursor!==undefined?'?after='+cursor:'');
     const response=await fetch(url,{method:body?'POST':'GET',headers:{'X-Token':token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store'});
@@ -12,7 +12,7 @@
   function signal(kind,more={}){return api({kind,to:peer,data:{call,...more}});}
   function end(){
     clearTimeout(timer); if(pc){pc.onicecandidate=null;pc.onconnectionstatechange=null;pc.close();} stream?.getTracks().forEach(t=>t.stop());
-    pc=stream=call=peer=incoming=null; candidates=[];media.srcObject=null;render();
+    pc=stream=call=peer=incoming=null; candidates=[];pendingLocal=[];announced=false;media.srcObject=null;render();
   }
   async function stop(){try{if(call)await signal('end');}finally{end();}}
   function expire(){clearTimeout(timer);timer=setTimeout(()=>stop().catch(end),60000);}
@@ -21,17 +21,22 @@
     if(call!==active){captured.getTracks().forEach(t=>t.stop());throw Error('Вызов завершён');}
     stream=captured; pc=new RTCPeerConnection({iceServers:ice});
     stream.getTracks().forEach(t=>pc.addTrack(t,stream));pc.ontrack=e=>{media.srcObject=e.streams[0];media.play().catch(()=>{});};
-    pc.onicecandidate=e=>{if(e.candidate&&call===active)signal('ice',{candidate:e.candidate.toJSON()}).catch(()=>{});};
+    pc.onicecandidate=e=>{if(e.candidate&&call===active){const candidate=e.candidate.toJSON();if(!announced)pendingLocal.push(candidate);else signal('ice',{candidate}).catch(()=>{});}};
     pc.onconnectionstatechange=()=>{if(!pc)return;if(pc.connectionState==='connected')clearTimeout(timer);if(pc.connectionState==='failed')stop().catch(end);render();};
+  }
+  async function announce(kind,description){
+    await pc.setLocalDescription(description);
+    await signal(kind,{sdp:pc.localDescription.sdp});
+    announced=true;for(const candidate of pendingLocal.splice(0))await signal('ice',{candidate});
   }
   async function dial(to){
     if(call)return; peer=to;call=crypto.randomUUID();expire();render();
-    try{await connect();const offer=await pc.createOffer();await signal('offer',{sdp:offer.sdp});await pc.setLocalDescription(offer);}
+    try{await connect();const offer=await pc.createOffer();await announce('offer',offer);}
     catch(e){await stop().catch(end);throw e;}
   }
   async function drain(){while(candidates.length && pc?.remoteDescription) await pc.addIceCandidate(candidates.shift());}
   async function accept(){const offer=incoming; incoming=null;
-    try{await connect();await pc.setRemoteDescription({type:'offer',sdp:offer});await drain();const answer=await pc.createAnswer();await signal('answer',{sdp:answer.sdp});await pc.setLocalDescription(answer);render();}
+    try{await connect();await pc.setRemoteDescription({type:'offer',sdp:offer});await drain();const answer=await pc.createAnswer();await announce('answer',answer);render();}
     catch(e){await stop().catch(end);throw e;}
   }
   async function handle(e,initial){

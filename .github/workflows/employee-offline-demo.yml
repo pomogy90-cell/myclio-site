@@ -207,7 +207,7 @@ jobs:
           try{d=JSON.parse(localStorage.getItem(key))}catch(e){}
           if(!d){
            const shifts=Array.from({length:21},(_,i)=>{const a=new Date(date);a.setDate(a.getDate()+i);return {date:iso(a),start:'10:00',end:'19:00',working:i%4<2};});
-           const items=[['10:30','11:30','Клиент А',services[0]],['13:00','14:00','Клиент Б',services[1]],['16:00','17:30','Клиент В',services[2]]].map((x,i)=>({id:'demo-b'+i,date:day,start:x[0],end:x[1],client:x[2],phone:'',dir,service:x[3],services:[x[3]],spec:me,comment:i===0?'Уточнить цвет покрытия':'',done:0,state:'',history:[]}));
+           const items=[['10:30','11:30','Клиент А',services[0]],['13:00','14:00','Клиент Б',services[1]],['16:00','17:30','Клиент В',services[2]]].map((x,i)=>({id:'demo-b'+i,date:day,start:x[0],end:x[1],client:x[2],phone:'',dir,service:x[3],services:[x[3]],spec:me,comment:i===0?'Уточнить цвет покрытия':'',done:0,state:'',status:'planned',history:[]}));
            d={version:1,items,shifts,leads:[{id:'demo-l1',name:'Клиент Г',phone:'',wdate:day,wtime:'15:00',date:day,status:'new',service:services[0],comment:'Просит нейтральный оттенок',spec:me},{id:'demo-l2',name:'Клиент Д',phone:'',wdate:shifts[1].date,wtime:'12:00',date:day,status:'new',service:services[2],comment:'',spec:me}],messages:[{id:1,sender:ownerId,dest:id,kind:'message',payload:JSON.stringify('Добрый день! Ваши смены на ближайшие дни в личном кабинете.'),ts:now()}],notifications:[{title:'Назначена смена',text:'Сегодня с 10:00 до 19:00',t:now()},{title:'Новая заявка',text:'Клиент Г · маникюр с покрытием',t:now()}]};
           }
           const persist=()=>{try{localStorage.setItem(key,JSON.stringify(d))}catch(e){}};
@@ -253,7 +253,7 @@ jobs:
              const canceled=b.state==='canceled';
              if(!canceled&&(!shift||b.start<shift.start||b.end>shift.end))return error('Запись должна находиться в пределах вашей смены');
              if(!canceled&&d.items.some(x=>x.id!==b.id&&x.spec===me&&x.date===b.date&&x.state!=='canceled'&&x.start<b.end&&x.end>b.start))return error('Это время уже занято вашей записью');
-             const item={id:prev?.id||uid(),date:b.date,start:b.start,end:b.end,client:String(b.client),phone:String(b.phone||''),dir,service:b.service,services:[b.service],spec:me,comment:String(b.comment||''),done:b.done?1:0,state:canceled?'canceled':'',history:[]};
+             const item={id:prev?.id||uid(),date:b.date,start:b.start,end:b.end,client:String(b.client),phone:String(b.phone||''),dir,service:b.service,services:[b.service],spec:me,comment:String(b.comment||''),done:b.done?1:0,state:canceled?'canceled':'',status:canceled?'canceled':b.done?'service':'planned',history:[]};
              d.items=d.items.filter(i=>i.id!==item.id).concat(item);d.version++;notify(canceled?'Запись отменена':'Запись сохранена',item.client+' · '+item.start);persist();return ok({item,version:d.version});
            }
            default:return error('Доступ запрещён: личный кабинет сотрудника',403);
@@ -268,6 +268,29 @@ jobs:
           })();
           JS
           for f in demo.js manage/manage.js comms/comms.js; do node --check "android/manage-preview/project/app/src/main/assets/$f"; done
+      - name: Test employee local API and permissions
+        run: |
+          cat > /tmp/employee-test.js <<'JS'
+          const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
+          const storage=()=>{const m=new Map();return {getItem:k=>m.get(k)||null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)}};
+          global.window=global;global.localStorage=storage();global.sessionStorage=storage();global.location={href:'https://test.ca904736.tw1.ru/app/manage.html',origin:'https://test.ca904736.tw1.ru'};
+          vm.runInThisContext(fs.readFileSync('android/manage-preview/project/app/src/main/assets/demo.js','utf8'));
+          (async()=>{
+           const get=async a=>(await fetch('/api/manage.php?action='+a)).json();
+           const post=async b=>fetch('/api/manage.php',{method:'POST',body:JSON.stringify(b)});
+           const state=await get('state');assert.equal(state.meta.specialists.length,1);assert.equal(state.items.length,3);assert.ok(state.items.every(x=>x.spec===state.meta.specialists[0]&&x.status==='planned'));
+           const shifts=await get('employee_shifts');assert.ok(shifts.shifts.some(s=>!s.working));
+           let p=await post({action:'save',...state.items[0],comment:'Проверка',state:'canceled'});let j=await p.json();assert.equal(j.item.status,'canceled');assert.equal(j.item.comment,'Проверка');
+           p=await post({action:'save',...state.items[0],id:'foreign'});assert.equal(p.status,403);
+           p=await post({action:'lead_save',name:'Демо',service:state.items[0].service,wdate:state.items[0].date,wtime:'15:00',comment:'Тест'});j=await p.json();assert.equal(j.item.comment,'Тест');
+           p=await post({action:'lead_cancel',id:j.item.id});assert.equal(p.status,200);
+           for(const a of ['finance_report','history','save_meta','cash_deposit','delete']){const res=await post({action:a});assert.equal(res.status,403,a);}
+           const comm=await(await fetch('/api/comms.php')).json();assert.equal(comm.contacts.length,1);assert.equal(comm.contacts[0].id,'demo-owner');
+           console.log('PASS: personal state, status, comment, cancel, own requests, shifts, owner-only contact, denied owner operations');
+          })().catch(e=>{console.error(e);process.exit(1)});
+          
+          JS
+          node /tmp/employee-test.js
       - name: Assemble offline APK
         working-directory: android/manage-preview/project
         run: gradle --no-daemon :app:assembleDebug

@@ -234,7 +234,14 @@ $me=token_check();
 if(!$me)out(['ok'=>false,'err'=>'Нужна авторизация.'],401);
 if(!ka_allowed($me['role'],$action))out(['ok'=>false,'err'=>'Недостаточно прав.'],403);
 if($action==='whoami')out(['ok'=>true,'name'=>$me['name'],'role'=>$me['role']]);
-if($action==='logout'){if($method!=='POST')out(['ok'=>false],405);ka_logout($me['token_hash']);out(['ok'=>true]);}
+if($action==='logout'){if($method!=='POST')out(['ok'=>false],405);ka_logout($me['token_hash']);try{kp_logout($me);}catch(Throwable $e){}out(['ok'=>true]);}
+if(in_array($action,['push_register','push_unregister'],true)){
+    if($method!=='POST')out(['ok'=>false],405);
+    try{if($action==='push_register')kp_register($me,$body['fcm']??null);else kp_unregister($me,(string)($body['fcm']??''));}
+    catch(InvalidArgumentException $e){out(['ok'=>false,'err'=>'Некорректный токен устройства.'],400);}
+    catch(Throwable $e){out(['ok'=>false,'err'=>'Хранилище уведомлений недоступно.'],503);}
+    out(['ok'=>true,'delivery_enabled'=>fcm_ready()]);
+}
 // Employee operations are restricted before the shared owner routes.
 if($me['role']==='employee'){
     require_once __DIR__.'/employee-live.php';
@@ -278,23 +285,6 @@ if (is_file(__DIR__ . '/gcal-cron.php')) {
 }
 
 /* ================= PUSH: регистрация FCM-токена устройства ================= */
-if ($action === 'push_register') {
-    $fcm = trim((string)($body['fcm'] ?? ''));
-    if ($fcm === '' || strlen($fcm) > 300 || !preg_match('/^[\w:\-]+$/', $fcm)) out(['ok'=>false,'err'=>'bad token'], 400);
-    $d = jread($F_PUSH, []);
-    $d[$fcm] = ['name'=>$me['name'], 't'=>time(), 'uid'=>$me['id'], 'token_hash'=>$me['token_hash']];
-    if (count($d) > 200) $d = array_slice($d, -200, null, true);
-    jwrite($F_PUSH, $d);
-    out(['ok'=>true]);
-}
-if ($action === 'push_unregister') {
-    $fcm = trim((string)($body['fcm'] ?? ''));
-    $d = jread($F_PUSH, []);
-    if (($d[$fcm]['uid'] ?? '') === $me['id']) unset($d[$fcm]);
-    jwrite($F_PUSH, $d);
-    out(['ok'=>true]);
-}
-
 /* ================= META: специалисты ================= */
 if ($action === 'meta') {
     $m = jread($F_META, []);
@@ -632,7 +622,7 @@ if ($action === 'save') {
         $evs[] = ['complete', 'Запись завершена', [], [], 0];
 
     foreach ($evs as $e) {
-        $extra = $evBase;
+        $extra = $evBase; $extra['spec_id']=$it['spec_id']??''; $extra['previous_spec_id']=$old['spec_id']??'';
         if ($e[2]) $extra['before'] = $e[2];
         if ($e[3]) $extra['after']  = $e[3];
         if ($e[4]) $extra['fin'] = 1;

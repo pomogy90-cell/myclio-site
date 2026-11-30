@@ -200,6 +200,7 @@ function renderLogin(err){
   document.getElementById('mngName').onkeydown = function(e){ if (e.key === 'Enter') go(); };
 }
 function doLogout(silent){
+  try { if(window.KlioPush?.clearToken)window.KlioPush.clearToken(); } catch(e){}
   if (!silent && S.token) api(null, {action:'logout'}).catch(function(){});
   S.token = null;
   try { sessionStorage.removeItem('klio_employee_token'); } catch(e){}
@@ -2480,9 +2481,9 @@ bindCalTools=function(){originalBindCalTools();var b=document.getElementById('em
 groupChips=function(){return '';};
 unfinishedList=function(){return [];};
 showUnfinished=function(){};
-handleDeepLink=function(){};
+handleDeepLink=function(){if(new URLSearchParams(location.search).get('open')==='comms')window.dispatchEvent(new Event('klio-open-comms'));};
 startPoll=function(){clearInterval(S.timer);let busy=false,leadStamp=null;S.timer=setInterval(async()=>{if(busy||document.hidden||!S.token)return;busy=true;try{const j=await api('action=state&since=0');if(j.meta){S.meta=j.meta;employeeMeta(j.meta);}const next={};for(const x of j.items||[])next[x.id]=x;if(JSON.stringify(next)!==JSON.stringify(S.items)){S.items=next;S.version=j.version;if(!document.getElementById('mngOvl')){if(S.view==='cal')renderCal(true);if(S.view==='personalpay')renderEmpPay();if(S.view==='personalhistory')renderEmpHistory();}}const e=await api('action=events');S.evSeq=e.seq||0;const l=await api('action=leads');const stamp=JSON.stringify(l.leads);if(stamp!==leadStamp&&S.view==='leads'&&!document.querySelector('dialog[open],#mngOvl,.mng-ovl'))renderLeads();leadStamp=stamp;S.leadsCount=l.leads.filter(x=>x.status==='new').length;updateBadges();}catch(e){}finally{busy=false;}},2500);};
-pushBridge=function(){};
+/* Native bridge uses the same scoped session as the web API. */
 const baseLogout=doLogout;doLogout=function(silent){sessionStorage.removeItem('klio_employee_token');baseLogout(silent);emp.me='';emp.services=[];};
 
 const saved=sessionStorage.getItem('klio_employee_token');if(saved){S.token=saved;api('action=whoami').then(j=>{S.name=j.name;S.role=j.role;if(S.role==='employee')boot();else doLogout(true);}).catch(e=>renderLogin(e.msg||'Войдите снова'));}else renderLogin();

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 define('KLIO_ACCESS', true);
 require __DIR__.'/access.php';
+require_once __DIR__.'/fcm-push.php';
 header('Content-Type: application/json; charset=UTF-8');
 header('Cache-Control: no-store');
 function reply($value, $status=200) {
@@ -60,6 +61,21 @@ try {
         if ($kind==='ice' && !is_array($data['candidate']??null)) reply(['error'=>'Некорректный ICE'],400);
         $db->prepare("DELETE FROM events WHERE kind!='message' AND ts<?")->execute([time()-90]);
     }
-    $db->prepare('INSERT INTO events(sender,dest,kind,payload,ts) VALUES(?,?,?,?,?)')->execute([$id,$dest,$kind,json_encode($data),time()]);
-    reply(['ok'=>true]);
+    $now=time();
+    // Stable monotonic cursor even when expired signaling rows are pruned.
+    $db->exec('CREATE TABLE IF NOT EXISTS event_counter(n INTEGER NOT NULL)');
+    $db->exec('BEGIN IMMEDIATE');
+    try {
+        $db->exec('INSERT INTO event_counter(n) SELECT COALESCE(MAX(id),0) FROM events WHERE NOT EXISTS (SELECT 1 FROM event_counter) HAVING NOT EXISTS (SELECT 1 FROM event_counter)');
+        $db->exec('UPDATE event_counter SET n=MAX(n,(SELECT COALESCE(MAX(id),0) FROM events))+1');
+        $eventId=(int)$db->query('SELECT n FROM event_counter')->fetchColumn();
+        $db->prepare('INSERT INTO events(id,sender,dest,kind,payload,ts) VALUES(?,?,?,?,?,?)')->execute([$eventId,$id,$dest,$kind,json_encode($data),$now]);
+        $db->exec('COMMIT');
+    }catch(Throwable $e){$db->exec('ROLLBACK');throw $e;}
+    if(in_array($kind,['message','offer','end'],true)){
+        $ev=['obj'=>'comms','type'=>['message'=>'message','offer'=>'call_offer','end'=>'call_end'][$kind],
+            'oid'=>(string)$eventId,'recipient'=>$dest,'t'=>$now,'call_id'=>$kind==='message'?'':$data['call']];
+        register_shutdown_function(function()use($ev){if(fcm_ready()){if(function_exists('fastcgi_finish_request'))@fastcgi_finish_request();fcm_broadcast($ev);}});
+    }
+    reply(['ok'=>true,'id'=>$eventId]);
 } catch(Throwable $e) {reply(['error'=>'Сервис связи недоступен'],503);}

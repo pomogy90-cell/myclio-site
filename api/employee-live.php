@@ -30,7 +30,7 @@ function emp_leads($me){
 }
 function emp_history($me){
     global $F_HIST;
-    $out=[];if(is_file($F_HIST)){$f=fopen($F_HIST,'rb');if($f){while(($l=fgets($f))!==false){$e=json_decode($l,true);if(!is_array($e))continue;$mid=$e['spec_id']??$e['snap']['spec_id']??$e['after']['spec_id']??'';if($mid!==$me['master_id'])continue;$out[]=['title'=>$e['title']??'','text'=>$e['info']??'','t'=>(int)($e['t']??0),'seq'=>(int)($e['seq']??0)];if(count($out)>300)array_shift($out);}fclose($f);}}return array_reverse($out);
+    $out=[];if(is_file($F_HIST)){$f=fopen($F_HIST,'rb');if($f){while(($l=fgets($f))!==false){$e=json_decode($l,true);if(!is_array($e))continue;$mid=$e['spec_id']??$e['snap']['spec_id']??$e['after']['spec_id']??(($e['obj']??'')==='lead'?klio_lead_master_id($e['snap']??[]):'');if($mid!==$me['master_id'])continue;$out[]=['title'=>$e['title']??'','text'=>$e['info']??'','t'=>(int)($e['t']??0),'seq'=>(int)($e['seq']??0)];if(count($out)>300)array_shift($out);}fclose($f);}}return array_reverse($out);
 }
 function emp_validate_save($b,$me,$book){
     $p=emp_profile($me);$id=(string)($b['id']??'');$old=null;

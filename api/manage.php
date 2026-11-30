@@ -409,7 +409,7 @@ if ($action === 'lead_done') {
         $r = lead_row($snap);
         hist_log('lead_done', 'lead', $id, 'Заявка обработана',
             trim(($r['name'] ?: 'Клиент') . ' · ' . ($r['fields']['Услуга'] ?? $r['type'])),
-            $me['name'] ?: '—', $me['src'], ['client'=>$r['name'], 'phone'=>$r['phone'], 'snap'=>$r]);
+            $me['name'] ?: '—', $me['src'], ['client'=>$r['name'], 'phone'=>$r['phone'], 'spec_id'=>$r['master_id'], 'snap'=>$r]);
     }
     out(['ok'=>true]);
 }
@@ -428,7 +428,7 @@ if ($action === 'lead_delete') {
         $r = lead_row($snap);
         hist_log('lead_delete', 'lead', $id, 'Заявка удалена',
             trim(($r['name'] ?: 'Клиент') . ' · ' . ($r['fields']['Услуга'] ?? $r['type'])),
-            $me['name'] ?: '—', $me['src'], ['client'=>$r['name'], 'phone'=>$r['phone'], 'del'=>1, 'snap'=>$r]);
+            $me['name'] ?: '—', $me['src'], ['client'=>$r['name'], 'phone'=>$r['phone'], 'spec_id'=>$r['master_id'], 'del'=>1, 'snap'=>$r]);
     }
     out(['ok'=>true]);
 }

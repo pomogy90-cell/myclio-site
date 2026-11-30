@@ -690,6 +690,7 @@ if ($page === 'dashboard') {
 
 /* ================= ЗАЯВКИ ================= */
 if ($page === 'leads') {
+    echo '<div id="klioPanelLeads">';
     $leads = load_leads();
     $map = klio_lead_statuses($DATA_DIR);
     $fst = $_GET['st'] ?? '';
@@ -741,6 +742,7 @@ if ($page === 'leads') {
              '</div></div>';
     }
     if (!$shown) echo '<div class="panel"><p style="color:var(--mut)">По этому фильтру заявок нет.</p></div>';
+    echo '</div><script defer src="/admin/lead-live.js?v=18.2"></script>';
 }
 
 /* ================= РЕЙТИНГ И ЦЕНЫ ================= */

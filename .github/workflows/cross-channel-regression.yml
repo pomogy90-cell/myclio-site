@@ -1,0 +1,27 @@
+name: CLIO V18 cross-channel regression
+on:
+  push:
+    branches: [feature/v18-cross-channel-integration]
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: PHP runtime
+        run: |
+          php -v
+          if ! php -r 'exit(extension_loaded("mbstring") && extension_loaded("pdo_sqlite") ? 0 : 1);'; then
+            sudo apt-get update
+            sudo apt-get install -y php-cli php-mbstring php-sqlite3
+          fi
+      - name: Syntax validation
+        run: |
+          find api admin -name '*.php' -print0 | xargs -0 -n1 php -l
+          node --check manage/manage.js
+          node --check employee/employee.js
+          node --check admin/lead-live.js
+      - name: Run isolated four-channel HTTP tests
+        run: python3 tests/cross-channel.py

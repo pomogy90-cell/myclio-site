@@ -66,7 +66,7 @@ try {
     $db->exec('CREATE TABLE IF NOT EXISTS event_counter(n INTEGER NOT NULL)');
     $db->exec('BEGIN IMMEDIATE');
     try {
-        $db->exec('INSERT INTO event_counter(n) SELECT COALESCE(MAX(id),0) FROM events WHERE NOT EXISTS (SELECT 1 FROM event_counter) HAVING NOT EXISTS (SELECT 1 FROM event_counter)');
+        $db->exec('INSERT INTO event_counter(n) SELECT COALESCE(MAX(id),0) FROM events HAVING NOT EXISTS (SELECT 1 FROM event_counter)');
         $db->exec('UPDATE event_counter SET n=MAX(n,(SELECT COALESCE(MAX(id),0) FROM events))+1');
         $eventId=(int)$db->query('SELECT n FROM event_counter')->fetchColumn();
         $db->prepare('INSERT INTO events(id,sender,dest,kind,payload,ts) VALUES(?,?,?,?,?,?)')->execute([$eventId,$id,$dest,$kind,json_encode($data),$now]);

@@ -122,6 +122,32 @@ ka_create($o,['login'=>'other-fixture','password'=>getenv('FIX_OTHER'),'name'=>'
         assert signal(emp,a["me"],"end",{"call":call})["ok"]
         assert {"offer","answer","ice","end"}<={x["kind"] for x in contacts(admin)["events"]}
         print("PASS bidirectional messages and call signaling (not actual audio)",flush=True)
+        devices={r:"fixture-token-"+r+"-"+"a"*32 for r in ("owner","admin","employee","other")}
+        for role,token in zip(devices,(owner,admin,emp,other)):
+            response=manage("push_register",token,{"fcm":devices[role]})
+            assert response=={"ok":True,"delivery_enabled":False}
+        manage("push_register",emp,{"fcm":"bad"},expect=400)
+        manage("push_register",body={"fcm":devices["employee"]},expect=401)
+        def targets(ev):
+            code="define('KLIO_ACCESS',true); require 'api/access.php'; require 'api/push-routing.php'; echo json_encode(kp_targets(json_decode(stream_get_contents(STDIN),true)));"
+            out=subprocess.check_output(["php","-r",code],cwd=site,input=json.dumps(ev).encode())
+            return json.loads(out)
+        t=targets({"obj":"lead","type":"lead_new","oid":lid,"spec_id":"test-master-a","seq":50})
+        assert set(t)=={devices["owner"],devices["admin"],devices["employee"]}
+        assert t[devices["employee"]]["role"]=="employee"
+        assert set(targets({"obj":"cash","type":"cash_payout","seq":51}))=={devices["owner"]}
+        assert set(targets({"obj":"booking","type":"spec_change","spec_id":"test-master-b","previous_spec_id":"test-master-a","seq":52}))==set(devices.values())
+        t=targets({"obj":"comms","type":"call_offer","recipient":e["me"],"oid":"53","call_id":call,"t":int(time.time()),"info":"secret test content"})
+        assert set(t)=={devices["employee"]} and t[devices["employee"]]["kind"]=="call" and t[devices["employee"]]["call_id"]==call
+        assert "secret test content" not in json.dumps(t) and t[devices["employee"]]["open"]=="comms"
+        assert set(targets({"obj":"comms","type":"message","recipient":o["me"],"oid":"54"}))=={devices["owner"]}
+        assert manage("push_unregister",other,{"fcm":devices["employee"]})["ok"]
+        assert devices["employee"] in targets({"obj":"comms","type":"message","recipient":e["me"],"oid":"55"})
+        assert manage("push_register",other,{"fcm":devices["employee"]})["ok"]
+        assert not targets({"obj":"comms","type":"message","recipient":e["me"],"oid":"56"})
+        assert manage("logout",other,{})["ok"]
+        assert not targets({"obj":"comms","type":"message","recipient":b["me"],"oid":"57"})
+        print("PASS FCM routing by role and master, direct call recipient, logout, device rebinding, private payload",flush=True)
         before=(data/"leads.jsonl").read_bytes()
         panel_status("deleted","lead_delete")
         assert (data/"leads.jsonl").read_bytes()==before

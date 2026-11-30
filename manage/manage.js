@@ -220,6 +220,7 @@ function handleDeepLink(){
     var open = q.get('open');
     if(open==='specialists'||q.get('p')==='specialists'){S.view='spec';renderShell();return;}
     if (!open) return;
+    if(open==='comms'){window.dispatchEvent(new Event('klio-open-comms'));return;}
     if (open === 'hist') { S.view = 'hist'; renderShell(); return; }
     if (open.indexOf('lead:') === 0) {
       var lid = open.slice(5);

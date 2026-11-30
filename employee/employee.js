@@ -2486,5 +2486,5 @@ startPoll=function(){clearInterval(S.timer);let busy=false,leadStamp=null;S.time
 /* Native bridge uses the same scoped session as the web API. */
 const baseLogout=doLogout;doLogout=function(silent){sessionStorage.removeItem('klio_employee_token');baseLogout(silent);emp.me='';emp.services=[];};
 
-const saved=sessionStorage.getItem('klio_employee_token');if(saved){S.token=saved;api('action=whoami').then(j=>{S.name=j.name;S.role=j.role;if(S.role==='employee')boot();else doLogout(true);}).catch(e=>renderLogin(e.msg||'Войдите снова'));}else renderLogin();
+(async function restoreEmployee(){let saved=sessionStorage.getItem('klio_employee_token');if(!saved&&window.KlioPush?.restoreToken){try{saved=await window.KlioPush.restoreToken();if(saved)sessionStorage.setItem('klio_employee_token',saved);}catch(e){}}if(saved){S.token=saved;api('action=whoami').then(j=>{S.name=j.name;S.role=j.role;if(S.role==='employee')boot();else doLogout(true);}).catch(e=>{doLogout(true);renderLogin(e.msg||'Войдите снова');});}else renderLogin();})();
 })();

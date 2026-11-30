@@ -43,8 +43,8 @@ echo json_encode(['owner'=>ka_issue($o,'app',3600),'employee'=>ka_issue($e,'app'
                 return page
             a=client("owner","app");b=client("employee","employee")
             def button(p,act):return p.locator("#klioComms [data-act="+act+"]")
-            def incoming(p):p.locator("#klioComms aside").get_by_text("Входящий звонок",exact=False).wait_for(timeout=25000)
-            def connected(p):p.locator("#klioComms aside").get_by_text("Идёт разговор",exact=False).wait_for(timeout=35000)
+            def incoming(p):p.wait_for_function("document.querySelector('#klioComms aside')?.textContent.includes('Входящий звонок')",timeout=25000)
+            def connected(p):p.wait_for_function("document.querySelector('#klioComms aside')?.textContent.includes('Идёт разговор')",timeout=35000)
             def audio(p):
                 p.wait_for_function("""async()=>{const pc=window.__pcs.at(-1);if(!pc||pc.connectionState!=='connected')return false;
                   const stats=await pc.getStats();let rx=false,tx=false;stats.forEach(s=>{if(s.kind==='audio'&&s.type==='inbound-rtp'&&s.bytesReceived>1000&&s.packetsReceived>10)rx=true;if(s.kind==='audio'&&s.type==='outbound-rtp'&&s.bytesSent>1000)tx=true;});return rx&&tx;}""",timeout=30000)

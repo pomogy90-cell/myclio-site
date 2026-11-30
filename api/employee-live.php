@@ -36,7 +36,7 @@ function emp_validate_save($b,$me,$book){
     $p=emp_profile($me);$id=(string)($b['id']??'');$old=null;
     if($id!==''){foreach($book['items'] as $it)if(($it['id']??'')===$id&&emp_own($it,$me)){$old=$it;break;}if(!$old)out(['ok'=>false,'err'=>'Запись недоступна.'],403);}
     $lead=(string)($b['source_lead']??'');
-    if($lead!==''){
+    if($lead!==''&&$id===''){
         $found=false;foreach(emp_leads($me) as $l)if($l['id']===$lead&&$l['status']!=='canceled')$found=true;
         if(!$found)out(['ok'=>false,'err'=>'Заявка недоступна.'],403);
         foreach($book['items'] as $it)if(emp_own($it,$me)&&($it['source_lead']??'')===$lead)out(['ok'=>true,'version'=>$book['version'],'item'=>pub_item($it,time())]);

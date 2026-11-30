@@ -81,5 +81,7 @@
     const status=overlay.querySelector('aside');status.replaceChildren();if(call){status.append((incoming?'Входящий звонок':pc?.connectionState==='connected'?'Идёт разговор':'Соединение')+' · '+name(peer)+' ');for(const [act,label] of [...(incoming?[['accept','Ответить']]:[]),['end','Завершить']]){const b=document.createElement('button');b.dataset.act=act;b.textContent=label;status.append(b);}}
   }
   document.addEventListener('click',e=>{if(e.target.closest('[data-klio-comms]'))show();});
-  setInterval(poll,2000);poll();
+  window.addEventListener('klio-open-comms',()=>{if(account())show();});
+  let deepLink=new URLSearchParams(location.search).get('open')==='comms';
+  setInterval(()=>{if(deepLink&&account()){deepLink=false;show();}poll();},2000);poll();
 })();

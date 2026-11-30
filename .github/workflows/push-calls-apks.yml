@@ -1,0 +1,81 @@
+name: Build CLIO V18 scoped push APKs
+on:
+  push:
+    branches: [build/v18-push-calls]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  builds:
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [owner, employee]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;34.0.0 platform-tools'
+      - name: Prepare original owner interface or employee project
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$ROLE" = owner ]; then
+            python3 android/manage-preview/prepare.py
+            python3 android/push-common/owner-patch.py
+            echo "PROJECT=android/manage-preview/project" >> "$GITHUB_ENV"
+            echo "PACKAGE=com.klio.salon.manage.ownerpreview" >> "$GITHUB_ENV"
+          else
+            mkdir -p android/klio-employee-preview/app/src/main/res/drawable
+            cp android/klio-owner/app/src/main/res/drawable/ic_launcher.png android/klio-employee-preview/app/src/main/res/drawable/ic_launcher.png
+            echo "PROJECT=android/klio-employee-preview" >> "$GITHUB_ENV"
+            echo "PACKAGE=com.klio.salon.employee.preview" >> "$GITHUB_ENV"
+          fi
+        env:
+          ROLE: ${{ matrix.role }}
+      - name: Optional dedicated staging Firebase configuration
+        run: python3 android/push-common/configure.py "$ROLE" "$PROJECT" "$PACKAGE"
+        env:
+          ROLE: ${{ matrix.role }}
+          KLIO_STAGING_FIREBASE_PROJECT_ID: ${{ secrets.KLIO_STAGING_FIREBASE_PROJECT_ID }}
+          KLIO_STAGING_OWNER_GOOGLE_SERVICES_JSON: ${{ secrets.KLIO_STAGING_OWNER_GOOGLE_SERVICES_JSON }}
+          KLIO_STAGING_EMPLOYEE_GOOGLE_SERVICES_JSON: ${{ secrets.KLIO_STAGING_EMPLOYEE_GOOGLE_SERVICES_JSON }}
+      - name: Assemble and lint
+        run: gradle -p "$PROJECT" --no-daemon :app:assembleDebug :app:lintDebug
+      - name: Verify APK, original assets and configuration status
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp "$PROJECT/app/build/outputs/apk/debug/app-debug.apk" "dist/Klio-$ROLE-V18-Push-Calls.apk"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose "dist/Klio-$ROLE-V18-Push-Calls.apk"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "dist/Klio-$ROLE-V18-Push-Calls.apk" > dist/package.txt
+          grep -F "package: name='$PACKAGE'" dist/package.txt
+          if [ -f "$PROJECT/app/src/main/res/values/klio_staging_firebase.xml" ]; then echo configured; else echo 'NOT CONFIGURED: FCM inactive'; fi > dist/firebase-status.txt
+          if [ "$ROLE" = owner ]; then
+            python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('app/klio.apk') as old, zipfile.ZipFile('dist/Klio-owner-V18-Push-Calls.apk') as new:
+              assert new.read('assets/app/index.html').replace(b'https://ca904736.tw1.ru',b'https://myclio.ru')==old.read('assets/app/index.html')
+              for n in old.namelist():
+                  if n.startswith('assets/app/img/') and not n.endswith('/'): assert old.read(n)==new.read(n),n
+          print('PASS original owner home and images')
+          PY
+          fi
+          sha256sum dist/*.apk > dist/SHA256SUMS.txt
+        env:
+          ROLE: ${{ matrix.role }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Klio-V18-Push-Calls-${{ matrix.role }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14

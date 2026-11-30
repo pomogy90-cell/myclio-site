@@ -1,0 +1,36 @@
+name: Build CLIO staging for Timeweb
+on:
+  push:
+    branches: [feature/master-service-sync]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: timeweb-clio-staging
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/feature/master-service-sync'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Prepare and validate staging files
+        run: python3 .github/staging/publish.py
+      - name: Publish validated tree to the staging distribution branch
+        shell: bash
+        run: |
+          set -eu
+          export GIT_INDEX_FILE="$RUNNER_TEMP/clio-staging-index"
+          export GIT_WORK_TREE="$RUNNER_TEMP/clio-staging-build"
+          branch=refs/heads/deploy/timeweb-staging
+          previous=$(git ls-remote origin "$branch" | cut -f1)
+          parents=()
+          if [ -n "$previous" ]; then
+            git fetch --depth=1 origin "$branch"
+            parents=(-p "$previous")
+          fi
+          git --work-tree="$GIT_WORK_TREE" add -f --all -- "$GIT_WORK_TREE"
+          tree=$(git write-tree)
+          revision=$(git -c user.name=github-actions -c user.email=actions@github.com commit-tree "$tree" "${parents[@]}" -m "Staging build from $GITHUB_SHA")
+          git push origin "$revision:$branch"

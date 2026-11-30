@@ -14,6 +14,7 @@ header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') { http_response_code(204); exit; }
 
 $DATA = dirname(__FILE__) . '/data';
+define('KLIO_ACCESS',true); require_once __DIR__.'/access.php';
 $F_ADMIN   = $DATA . '/admin.json';
 $F_BOOK    = $DATA . '/bookings.json';
 $F_TOKENS  = $DATA . '/manage-tokens.json';
@@ -31,6 +32,7 @@ $F_CASH    = $DATA . '/manage-cash.json';     /* касса: начальный 
 function out($arr, $code = 200){ http_response_code($code); echo json_encode($arr, JSON_UNESCAPED_UNICODE); exit; }
 function jread($f, $def){ if (!file_exists($f)) return $def; $j = json_decode((string)file_get_contents($f), true); return is_array($j) ? $j : $def; }
 function jwrite($f, $d){ file_put_contents($f, json_encode($d, JSON_UNESCAPED_UNICODE), LOCK_EX); }
+require_once __DIR__.'/master-catalog.php';
 
 /* ----- журнал «История действий»: только добавление, без API на изменение/удаление ----- */
 function hist_log($type, $obj, $oid, $title, $info, $user, $src, $extra = []){
@@ -78,7 +80,7 @@ function book_info($it){
 /* снимок записи для журнала (все поля, включая финансы) */
 function book_snap($it){
     $s = [];
-    foreach (['date','start','end','client','phone','dir','service','services','spec','comment','done','amount','pay','reward','state','src','needinfo','price_src'] as $k)
+    foreach (['date','start','end','client','phone','dir','service','services','spec','spec_id','comment','done','amount','pay','reward','state','src','needinfo','price_src'] as $k)
         $s[$k] = $it[$k] ?? null;
     return $s;
 }
@@ -174,12 +176,8 @@ function cash_public($cash, $b){
 }
 
 /* ----- токены ----- */
-function tokens_load(){ global $F_TOKENS; $t = jread($F_TOKENS, []); $now = time(); $ch = false; foreach ($t as $k => $v){ if (($v['exp'] ?? 0) < $now){ unset($t[$k]); $ch = true; } } if ($ch) jwrite($F_TOKENS, $t); return $t; }
 function token_check(){
-    $tok = (string)($_SERVER['HTTP_X_TOKEN'] ?? '');
-    if ($tok === '' || !preg_match('/^[a-f0-9]{32,64}$/', $tok)) return null;
-    $t = tokens_load();
-    return isset($t[$tok]) ? ['tok'=>$tok, 'name'=>(string)($t[$tok]['name'] ?? ''), 'src'=>(string)($t[$tok]['src'] ?? 'app')] : null;
+    try { return ka_token($_SERVER['HTTP_X_TOKEN'] ?? ''); } catch(Throwable $e){ return null; }
 }
 
 /* ----- анти-подбор кода ----- */
@@ -218,6 +216,51 @@ $body = json_decode((string)file_get_contents('php://input'), true);
 if (!is_array($body)) $body = [];
 $action = $method === 'GET' ? (string)($_GET['action'] ?? '') : (string)($body['action'] ?? '');
 
+/* Individual login. The web panel issues its own role-bound session token. */
+if ($action === 'login') {
+    if ($method!=='POST') out(['ok'=>false,'err'=>'Метод не поддерживается.'],405);
+    if (att_blocked()) out(['ok'=>false,'err'=>'Слишком много попыток. Подождите 15 минут.'],429);
+    $u=ka_auth($body['login']??null,$body['password']??null);
+    $aud=$body['audience']??'management';
+    if (!$u || !(($aud==='management'&&$u['role']==='owner')||($aud==='employee'&&$u['role']==='employee'))) { att_fail(); out(['ok'=>false,'err'=>'Неверные данные или нет доступа к приложению.'],403); }
+    att_clear();$tok=ka_issue($u,'app',12*3600);
+    out(['ok'=>true,'token'=>$tok,'name'=>$u['name'],'role'=>$u['role']]);
+}
+$me=token_check();
+if(!$me)out(['ok'=>false,'err'=>'Нужна авторизация.'],401);
+if(!ka_allowed($me['role'],$action))out(['ok'=>false,'err'=>'Недостаточно прав.'],403);
+if($action==='whoami')out(['ok'=>true,'name'=>$me['name'],'role'=>$me['role']]);
+if($action==='logout'){if($method!=='POST')out(['ok'=>false],405);ka_logout($me['token_hash']);out(['ok'=>true]);}
+if($action==='employee_state'){
+    if($me['role']!=='employee'||$method!=='GET')out(['ok'=>false,'err'=>'Недостаточно прав.'],403);
+    out(['ok'=>true,'name'=>$me['name'],'items'=>ka_employee_items($me,book_load())]);
+}
+if(strpos($action,'access_')===0){
+    if($me['role']!=='owner')out(['ok'=>false,'err'=>'Только владелец.'],403);
+    try{
+       if($action==='access_list'&&$method==='GET'){
+          $meta=jread($F_META,[]);$masters=[];
+          foreach(($meta['master_profiles']??[]) as $m)if(!empty($m['active'])&&!empty($m['id']))$masters[]=['id'=>$m['id'],'name'=>$m['name']];
+          out(['ok'=>true,'users'=>ka_list($me),'masters'=>$masters]);
+       }
+       if($method!=='POST')out(['ok'=>false],405);
+       if($action==='access_create'){
+          if(($body['role']??'')==='employee'){
+             $meta=jread($F_META,[]);$found=false;foreach(($meta['master_profiles']??[]) as $m)if(!empty($m['active'])&&($m['id']??null)===($body['master_id']??''))$found=true;
+             if(!$found)out(['ok'=>false,'err'=>'Сначала настройте мастер-профиль с уникальным ID.'],400);
+          }
+          $u=ka_create($me,$body);
+       }elseif($action==='access_update'){$u=ka_update($me,(string)($body['id']??''),$body);}
+       else out(['ok'=>false],404);
+       hist_log('access_change','access',$u['id'],'Изменение доступа',$u['name'],$me['name'],$me['src']);
+       out(['ok'=>true,'user'=>$u]);
+    }catch(InvalidArgumentException $e){out(['ok'=>false,'err'=>$e->getMessage()],400);}
+}
+if(strpos($action,'finance_')===0){
+    if($me['role']!=='owner')out(['ok'=>false,'err'=>'Только владелец.'],403);
+    define('KLIO_FINANCE_AUTH',true);require_once __DIR__.'/finance.php';fin_handle($action,$body,$me,$method);out(['ok'=>false],404);
+}
+
 /* псевдо-cron: синхронизация DIKIDI запускается сама не чаще раза в ~60 сек,
    пока кто-то работает с приложением/админкой (см. api/gcal-cron.php) */
 if (is_file(__DIR__ . '/gcal-cron.php')) {
@@ -225,48 +268,12 @@ if (is_file(__DIR__ . '/gcal-cron.php')) {
     try { gcal_maybe_spawn(); } catch (Throwable $e) {}
 }
 
-/* ================= LOGIN: код -> токен ================= */
-if ($action === 'login') {
-    if (att_blocked()) out(['ok'=>false,'err'=>'Слишком много попыток. Подождите 15 минут.'], 429);
-    $code = (string)($body['code'] ?? '');
-    $name = mb_substr(trim((string)($body['name'] ?? '')), 0, 40);
-    $admin = jread($F_ADMIN, ['password_hash'=>'']);
-    if (empty($admin['password_hash']) || !password_verify($code, (string)$admin['password_hash'])) { att_fail(); out(['ok'=>false,'err'=>'Неверный код доступа.'], 403); }
-    if ($name === '') out(['ok'=>false,'err'=>'Укажите имя.'], 400);
-    att_clear();
-    $tok = bin2hex(random_bytes(20));
-    $src = in_array(($body['src'] ?? ''), ['app','web','panel'], true) ? (string)$body['src'] : 'app';
-    $t = tokens_load();
-    $t[$tok] = ['name'=>$name, 'exp'=>time() + 60*86400, 'src'=>$src];
-    jwrite($F_TOKENS, $t);
-    out(['ok'=>true, 'token'=>$tok, 'name'=>$name]);
-}
-
-/* ================= всё ниже — по токену ================= */
-$me = token_check();
-if (!$me) out(['ok'=>false,'err'=>'Нужна авторизация.'], 401);
-
-if ($action === 'whoami') out(['ok'=>true, 'name'=>$me['name']]);
-
-if ($action === 'bind') { /* привязать/сменить имя токена (вход через админку) */
-    $name = mb_substr(trim((string)($body['name'] ?? '')), 0, 40);
-    if ($name === '') out(['ok'=>false,'err'=>'Укажите имя.'], 400);
-    $t = tokens_load();
-    if (isset($t[$me['tok']])) { $t[$me['tok']]['name'] = $name; jwrite($F_TOKENS, $t); }
-    out(['ok'=>true, 'name'=>$name]);
-}
-
-if ($action === 'logout') {
-    $t = tokens_load(); unset($t[$me['tok']]); jwrite($F_TOKENS, $t);
-    out(['ok'=>true]);
-}
-
 /* ================= PUSH: регистрация FCM-токена устройства ================= */
 if ($action === 'push_register') {
     $fcm = trim((string)($body['fcm'] ?? ''));
     if ($fcm === '' || strlen($fcm) > 300 || !preg_match('/^[\w:\-]+$/', $fcm)) out(['ok'=>false,'err'=>'bad token'], 400);
     $d = jread($F_PUSH, []);
-    $d[$fcm] = ['name'=>$me['name'], 't'=>time()];
+    $d[$fcm] = ['name'=>$me['name'], 't'=>time(), 'uid'=>$me['id'], 'token_hash'=>$me['token_hash']];
     if (count($d) > 200) $d = array_slice($d, -200, null, true);
     jwrite($F_PUSH, $d);
     out(['ok'=>true]);
@@ -274,7 +281,7 @@ if ($action === 'push_register') {
 if ($action === 'push_unregister') {
     $fcm = trim((string)($body['fcm'] ?? ''));
     $d = jread($F_PUSH, []);
-    unset($d[$fcm]);
+    if (($d[$fcm]['uid'] ?? '') === $me['id']) unset($d[$fcm]);
     jwrite($F_PUSH, $d);
     out(['ok'=>true]);
 }
@@ -283,22 +290,48 @@ if ($action === 'push_unregister') {
 if ($action === 'meta') {
     $m = jread($F_META, []);
     if (!isset($m['specialists'])) $m = ['specialists'=>['Анна','Ольга','Мария','Елена'], 'v'=>1];
+    $m['master_profiles_view']=klio_profiles($m);
     out(['ok'=>true, 'meta'=>$m]);
 }
 
 if ($action === 'save_meta') {
-    $list = $body['specialists'] ?? [];
-    if (!is_array($list)) $list = [];
-    $out_l = [];
-    foreach ($list as $s) { $s = mb_substr(trim((string)$s), 0, 40); if ($s !== '' && !in_array($s, $out_l, true)) $out_l[] = $s; }
-    if (!$out_l) out(['ok'=>false,'err'=>'Нужен хотя бы один специалист.'], 400);
-    $m = jread($F_META, ['v'=>0]);
-    $m['specialists'] = $out_l;
-    $m['v'] = (int)($m['v'] ?? 0) + 1;
-    jwrite($F_META, $m);
-    /* поднимем общую версию, чтобы все клиенты обновили meta */
-    $b = book_load(); $b['version']++; $b['meta_v'] = $m['v']; book_save($b);
-    out(['ok'=>true, 'meta'=>$m]);
+    $m = jread($F_META, ['specialists'=>['Анна','Ольга','Мария','Елена'], 'v'=>1]);
+    if (isset($body['master_profiles'])) {
+        if (!is_array($body['master_profiles']) || count($body['master_profiles'])>300) out(['ok'=>false,'err'=>'Неверный список специалистов.'],400);
+        if ((int)($body['meta_v'] ?? -1) !== (int)($m['v'] ?? 0)) out(['ok'=>false,'err'=>'Список изменился. Откройте раздел заново.'],409);
+        $old=klio_profiles($m); $catalog=klio_catalog(); $profiles=[]; $names=[]; $ids=[]; $active=[];
+        if (!$catalog) out(['ok'=>false,'err'=>'Прайс недоступен.'],503);
+        foreach ($body['master_profiles'] as $row) {
+            if (!is_array($row) || !is_string($row['name'] ?? null)) out(['ok'=>false,'err'=>'Укажите имя специалиста.'],400);
+            $name=trim($row['name']); if ($name==='' || mb_strlen($name)>40 || in_array($name,$names,true)) out(['ok'=>false,'err'=>'Имена должны быть уникальными, до 40 символов.'],400);
+            $id=(string)($row['id'] ?? '');
+            if ($id!=='' && !klio_find_master($old,'',$id)) out(['ok'=>false,'err'=>'Неизвестный специалист.'],400);
+            if ($id==='') { $prior=klio_find_master($old,$name); $id=$prior['id'] ?? bin2hex(random_bytes(16)); }
+            if (in_array($id,$ids,true)) out(['ok'=>false,'err'=>'Повтор специалиста.'],400);
+            $enabled=!empty($row['active']); $services=[];
+            foreach (($row['services'] ?? []) as $s) {
+                if (!is_array($s)) continue;
+                foreach ($catalog as $c) if (($s['dir'] ?? '')===$c['dir'] && ($s['name'] ?? '')===$c['name']) {
+                    $v=['dir'=>$c['dir'],'name'=>$c['name']]; if (!in_array($v,$services,true)) $services[]=$v; break;
+                }
+            }
+            $legacy=klio_find_master($old,'',$id); $unassigned=$legacy && empty($legacy['configured']) && !$services;
+            if ($enabled && !$services && !$unassigned) out(['ok'=>false,'err'=>'Назначьте услуги мастеру «'.$name.'» или отключите его.'],400);
+            $profiles[]=['id'=>$id,'name'=>$name,'active'=>$enabled,'configured'=>!$unassigned,'services'=>$services];
+            $names[]=$name; $ids[]=$id; if ($enabled) $active[]=$name;
+        }
+        foreach ($old as $o) if (!in_array($o['id'],$ids,true)) out(['ok'=>false,'err'=>'Существующего специалиста можно отключить, но не удалять.'],400);
+        $m['master_profiles']=$profiles; $m['specialists']=$active;
+    } else {
+        if (isset($m['master_profiles'])) out(['ok'=>false,'err'=>'Обновите приложение для редактирования специалистов.'],409);
+        $list = $body['specialists'] ?? []; $out_l = [];
+        if (is_array($list)) foreach ($list as $s) { $s=mb_substr(trim((string)$s),0,40); if ($s!==''&&!in_array($s,$out_l,true)) $out_l[]=$s; }
+        if (!$out_l) out(['ok'=>false,'err'=>'Нужен хотя бы один специалист.'],400);
+        $m['specialists']=$out_l;
+    }
+    $m['v']=(int)($m['v'] ?? 0)+1;
+    if (file_put_contents($F_META,json_encode($m,JSON_UNESCAPED_UNICODE),LOCK_EX)===false) out(['ok'=>false,'err'=>'Не удалось сохранить список.'],500);
+    out(['ok'=>true,'meta'=>$m]);
 }
 
 /* ================= LEADS: заявки с сайта/приложения ================= */
@@ -407,6 +440,7 @@ if ($action === 'state') {
     $mv = (int)($m['v'] ?? 1);
     if ($since === 0 || (int)($b['meta_v'] ?? 1) !== $mv || true) { /* meta лёгкая — отдаём всегда */
         if (!isset($m['specialists'])) $m = ['specialists'=>['Анна','Ольга','Мария','Елена'], 'v'=>1];
+        $m['master_profiles_view']=klio_profiles($m);
         $resp['meta'] = $m;
     }
     out($resp);
@@ -448,6 +482,14 @@ if ($action === 'save') {
     if (!$services) $services = [$serv];
     if ($services[0] !== $serv) $serv = $services[0];
     $svcLine = implode(' + ', $services);
+    $prev=null;
+    if (!$isNew) foreach ($b['items'] as $existing) if (($existing['id'] ?? '')===$id) { $prev=$existing; break; }
+    $prevServices=$prev['services'] ?? [$prev['service'] ?? ''];
+    $assignmentChanged=$isNew || ($prev && (($prev['spec'] ?? '')!==$spec || ($prev['dir'] ?? '')!==$dir || $prevServices!==$services));
+    $masterMeta=jread($F_META,[]);
+    if ($assignmentChanged && !klio_assignment_ok($masterMeta,$spec,$dir,$services)) out(['ok'=>false,'err'=>'Специалист не оказывает выбранные услуги.'],422);
+    $profile=klio_find_master(klio_profiles($masterMeta),$spec);
+    $specId=$profile['id'] ?? null;
 
     $done   = !empty($body['done']) ? 1 : 0;
     $amount = $body['amount'] ?? null;
@@ -464,9 +506,9 @@ if ($action === 'save') {
         $b['seq']++;
         $it = [
             'id'=>'b' . $b['seq'], 'date'=>$date, 'start'=>$start, 'end'=>$end,
-            'client'=>$client, 'phone'=>$phone, 'dir'=>$dir, 'service'=>$serv, 'services'=>$services, 'spec'=>$spec, 'comment'=>$comm,
+            'client'=>$client, 'phone'=>$phone, 'dir'=>$dir, 'service'=>$serv, 'services'=>$services, 'spec'=>$spec, 'spec_id'=>$specId, 'comment'=>$comm,
             'done'=>$done, 'amount'=>$amount, 'pay'=>$pay, 'reward'=>$reward, 'state'=>$state,
-            'cash_at'=>null,
+            'cash_at'=>null, 'paid_at'=>($amount!==null && $amount>0 && $pay && $state==='')?$now:null,
             'history'=>[['t'=>$now, 'u'=>$user, 'm'=>'Создана запись']],
             'v'=>$ver,
         ];
@@ -513,7 +555,9 @@ if ($action === 'save') {
     $it['date'] = $date; $it['start'] = $start; $it['end'] = $end;
     $it['client'] = $client; $it['phone'] = $phone; $it['comment'] = $comm;
     $it['dir'] = $dir; $it['service'] = $serv; $it['services'] = $services; $it['spec'] = $spec;
+    if ($assignmentChanged) $it['spec_id']=$specId;
     $it['done'] = $done; $it['amount'] = $amount; $it['pay'] = $pay; $it['reward'] = $reward; $it['state'] = $state;
+    if (empty($it['paid_at']) && $amount!==null && $amount>0 && $pay && $state==='' && (empty($old['amount']) || empty($old['pay']))) $it['paid_at']=$now;
     /* метка поступления наличных: ставится один раз при первой фиксации оплаты «Наличные»;
        записи, закрытые до появления кассы, метку не получают и в учёт не попадают */
     if ($pay === 'cash' && $amount !== null && $amount > 0 && $state === '' && empty($it['cash_at'])) $it['cash_at'] = $now;
@@ -693,6 +737,19 @@ if ($action === 'cash_payout') {
 /* ================= CASH_DEPOSIT: ручное внесение наличных в кассу (28.11-В17, ТЗ-5 п.3) =================
    Внесение — самостоятельная операция с наличными: НЕ выручка, НЕ вознаграждение, прибыльность не меняет. */
 if ($action === 'cash_deposit') {
+    $rental = ($body['finance_category'] ?? '') === 'rental_income';
+    if ($rental && $me['role']!=='owner') out(['ok'=>false,'err'=>'Только владелец.'],403);
+    $extra = [];
+    if ($rental) {
+        foreach (['tenant','space','rental_period'] as $k) {
+            $v = $body[$k] ?? '';
+            if (!is_string($v) || trim($v)==='') out(['ok'=>false,'err'=>'Укажите арендатора, помещение и период аренды.'],400);
+            $extra[$k] = mb_substr(trim($v),0,300);
+        }
+        $extra['finance_category']='rental_income';
+        if (!is_scalar($body['amount']??null) || !preg_match('/^\d{1,9}$/D',(string)$body['amount'])) out(['ok'=>false,'err'=>'Касса В17 принимает целые рубли.'],400);
+        if (!is_string($body['op']??null) || !preg_match('/^[a-zA-Z0-9_-]{8,64}$/D',$body['op'])) out(['ok'=>false,'err'=>'Неверный ID операции.'],400);
+    }
     $amount = $body['amount'] ?? null;
     $amount = ($amount === '' || $amount === null) ? null : (int)$amount;
     $source  = mb_substr(trim((string)($body['source'] ?? '')), 0, 160);
@@ -726,7 +783,7 @@ if ($action === 'cash_deposit') {
     $maxId = 0;
     foreach ($cash['deposits'] as $d) if (preg_match('/^d(\d+)$/', (string)($d['id'] ?? ''), $m)) $maxId = max($maxId, (int)$m[1]);
     $it = ['id'=>'d' . ($maxId + 1), 'op'=>$op, 't'=>$now, 'amount'=>$amount,
-           'source'=>$source, 'comment'=>$comment, 'by'=>$me['name'] !== '' ? $me['name'] : '—'];
+           'source'=>$source, 'comment'=>$comment, 'by'=>$me['name'] !== '' ? $me['name'] : '—'] + $extra;
     $cash['deposits'][] = $it;
     rewind($fp); ftruncate($fp, 0);
     fwrite($fp, json_encode($cash, JSON_UNESCAPED_UNICODE));
@@ -738,6 +795,7 @@ if ($action === 'cash_deposit') {
         ['fin'=>1, 'after'=>[
             'Сумма'=>number_format($amount, 0, '', ' ') . ' ₽',
             'Источник'=>$source,
+            'Категория'=>$rental?'Арендный доход':'Ручное внесение',
             'Комментарий'=>$comment !== '' ? $comment : '—']]);
     out(['ok'=>true, 'cash'=>cash_public($cash, book_load())]);
 }
@@ -769,7 +827,7 @@ if ($action === 'events') {
     $since = (int)($_GET['since'] ?? 0);
     $buf = jread($F_EV, ['seq'=>0, 'items'=>[]]);
     $items = [];
-    foreach (($buf['items'] ?? []) as $ev) if ((int)($ev['seq'] ?? 0) > $since) $items[] = $ev;
+    foreach (($buf['items'] ?? []) as $ev) if ((int)($ev['seq'] ?? 0) > $since && ($me['role']==='owner'||($ev['obj']??'')!=='access')) $items[] = $ev;
     out(['ok'=>true, 'seq'=>(int)($buf['seq'] ?? 0), 'items'=>$items]);
 }
 
@@ -797,6 +855,7 @@ if ($action === 'history') {
         for ($i = count($lines) - 1; $i >= 0 && count($rows) < $limit; $i--) {
             $ev = json_decode($lines[$i], true);
             if (!is_array($ev)) continue;
+            if ($me['role']!=='owner'&&($ev['obj']??'')==='access') continue;
             $t = (int)($ev['t'] ?? 0);
             if ($from && $t < $from) continue;
             if ($to && $t > $to) continue;

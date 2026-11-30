@@ -38,6 +38,7 @@ if (mb_strlen($name) < 2 || !preg_match('/^7\d{10}$/', $phone)) rej(422, 'invali
 
 /* Check the currently published master/service pair before storing a request. */
 require_once __DIR__.'/master-catalog.php';
+$assignedMasterId='';
 $master=fld($fields,'Мастер'); $masterId=fld($fields,'ID мастера'); $dirName=fld($fields,'Направление'); $serviceName=fld($fields,'Услуга');
 if ($masterId!=='' || ($master!=='' && $master!=='Любой мастер' && $master!=='Без мастера')) {
     $meta=klio_master_meta();
@@ -45,7 +46,7 @@ if ($masterId!=='' || ($master!=='' && $master!=='Любой мастер' && $m
     if (!$profile || empty($profile['active']) || empty($profile['configured']) || $dirName==='' || !klio_has_service($profile,$dirName,$serviceName)) rej(422,'master_service_unavailable');
     $found=false; foreach (klio_catalog() as $c) if ($c['dir']===$dirName && $c['name']===$serviceName) { $found=true; break; }
     if (!$found) rej(422,'master_service_unavailable');
-    $fields['Мастер']=$profile['name']; $fields['ID мастера']=$profile['id'];
+    $fields['Мастер']=$profile['name']; $fields['ID мастера']=$profile['id']; $assignedMasterId=$profile['id'];
 }
 
 /* rate-limit: не чаще 1 заявки в 60 сек с одного IP или на один телефон */
@@ -87,7 +88,7 @@ if (!empty($data['utm']) && is_array($data['utm'])) {
 $rec = [
     'id' => $id, 'ts' => $now, 'date' => date('d.m.Y H:i'),
     'type' => $type, 'name' => $name, 'phone' => $phone,
-    'fields' => $clean, 'utm' => $utm,
+    'fields' => $clean, 'utm' => $utm, 'master_id' => $assignedMasterId,
     'page' => mb_substr((string)($data['page'] ?? ''), 0, 120),
     'ip' => $ip,
 ];
@@ -106,17 +107,11 @@ $ev = [
     't' => $now, 'user' => 'Сайт', 'src' => (($data['page'] ?? '') === 'app' ? 'app' : 'site'),
     'type' => 'lead_new', 'obj' => 'lead', 'oid' => $id,
     'title' => 'Новая заявка', 'info' => $evInfo,
-    'client' => $name, 'phone' => $phone, 'service' => (string)($clean['Услуга'] ?? ''),
+    'client' => $name, 'phone' => $phone, 'service' => (string)($clean['Услуга'] ?? ''), 'spec_id' => $assignedMasterId,
     'snap' => ['id'=>$id, 'ts'=>$now, 'date'=>$rec['date'], 'name'=>$name, 'phone'=>$phone, 'type'=>$type, 'fields'=>$clean, 'wdate'=>$wd, 'wtime'=>$wt],
 ];
-@file_put_contents($dir . '/manage-history.jsonl', json_encode($ev, JSON_UNESCAPED_UNICODE) . "\n", FILE_APPEND | LOCK_EX);
-$evf = $dir . '/manage-events.json';
-$buf = [];
-if (file_exists($evf)) { $buf = json_decode((string)file_get_contents($evf), true); if (!is_array($buf)) $buf = []; }
-$buf['seq'] = (int)($buf['seq'] ?? 0) + 1;
-$ev['seq'] = $buf['seq'];
-$buf['items'] = array_slice(array_merge(is_array($buf['items'] ?? null) ? $buf['items'] : [], [$ev]), -300);
-@file_put_contents($evf, json_encode($buf, JSON_UNESCAPED_UNICODE), LOCK_EX);
+require_once __DIR__.'/event-log.php';
+try {$ev=klio_event_append($dir,$ev);} catch(Throwable $e) {error_log('CLIO: lead saved, event append failed');}
 
 /* пуш команде о новой заявке (после ответа клиенту, если возможно) */
 require_once __DIR__ . '/fcm-push.php';

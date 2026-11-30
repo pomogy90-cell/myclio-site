@@ -16,8 +16,7 @@ $contacts=ka_transaction(false,function($state) use ($me) {
     $out=[];
     foreach ($state['users'] as $u) {
         if (!$u['active'] || $u['id']===$me['id']) continue;
-        if ($me['role']==='employee' && $u['role']!=='owner') continue;
-        if ($me['role']==='administrator' && $u['role']==='employee') continue;
+        if ($me['role']==='employee' && !in_array($u['role'],['owner','administrator'],true)) continue;
         $out[$u['id']]=['id'=>$u['id'],'name'=>$u['name']];
     }
     return $out;

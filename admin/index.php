@@ -5,6 +5,8 @@
 $DATA_DIR = dirname(__DIR__) . '/api/data';
 define('KLIO_ACCESS',true);require_once dirname(__DIR__).'/api/access.php';
 $API_DIR  = dirname(__DIR__) . '/api';
+require_once $API_DIR.'/lead-status.php';
+require_once $API_DIR.'/event-log.php';
 $F_ADMIN  = $DATA_DIR . '/admin.json';
 $F_LEADS  = $DATA_DIR . '/leads.jsonl';
 $F_STATUS = $DATA_DIR . '/status.json';
@@ -170,15 +172,34 @@ function throttle_clear(){
 $STATUSES = ['new'=>'Новая','called'=>'Перезвонили','booked'=>'Записан','done'=>'Готово','cancel'=>'Отмена'];
 
 function load_leads(){
-    global $F_LEADS;
-    if (!file_exists($F_LEADS)) return [];
-    $lines = file($F_LEADS, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
-    if (count($lines) > 2000) $lines = array_slice($lines, -2000);
-    $out = [];
-    foreach ($lines as $ln) { $j = json_decode($ln, true); if (is_array($j)) $out[] = $j; }
-    return array_reverse($out); /* новые сверху */
+    global $F_LEADS,$DATA_DIR;
+    $latest=klio_lead_latest($F_LEADS);$map=klio_lead_statuses($DATA_DIR);
+    $latest=array_filter($latest,function($x)use($map){return ($map[$x['id']]['s']??'')!=='deleted';});
+    return array_values(array_reverse($latest,true));
 }
-function lead_status($id, $map){ return $map[$id]['s'] ?? 'new'; }
+function lead_status($id,$map){return $map[$id]['s']??'new';}
+function panel_lead_change($id,$status){
+    global $DATA_DIR,$F_LEADS,$API_DIR;
+    $lock=fopen($DATA_DIR.'/employee-leads-write.lock','c+b');
+    if(!$lock)throw new RuntimeException('Lead storage unavailable');
+    try {
+        if(!flock($lock,LOCK_EX))throw new RuntimeException('Lead lock unavailable');
+        $lead=klio_lead_latest($F_LEADS)[$id]??null;
+        if(!$lead)throw new InvalidArgumentException('Lead not found');
+        $prev=klio_lead_statuses($DATA_DIR)[$id]['s']??'new';
+        if($prev==='deleted'&&$status!=='deleted')throw new InvalidArgumentException('Lead deleted');
+        if($prev===$status)return;
+        $u=panel_user();if(!$u)throw new RuntimeException('Access revoked');
+        klio_lead_status_write_locked($DATA_DIR,$id,$status,$u['name']);
+        $ev=['t'=>time(),'user'=>$u['name'],'src'=>'panel','obj'=>'lead','oid'=>$id,
+            'type'=>$status==='deleted'?'lead_delete':(in_array($status,['booked','done'],true)?'lead_done':'lead_status'),
+            'title'=>$status==='deleted'?'Заявка удалена':'Статус заявки изменён','info'=>$lead['name']??'',
+            'spec_id'=>klio_lead_master_id($lead),'before'=>['status'=>$prev],'after'=>['status'=>$status],'snap'=>$lead];
+        try {$ev=klio_event_append($DATA_DIR,$ev);} catch(Throwable $e) {error_log('CLIO: lead status saved, event append failed');return;}
+        require_once $API_DIR.'/fcm-push.php';
+        register_shutdown_function(function()use($ev){if(fcm_ready())fcm_broadcast($ev);});
+    } finally {flock($lock,LOCK_UN);fclose($lock);}
+}
 
 /* Legacy password and setup routes deliberately disabled; provision owner over CLI. */
 $admin=[];$need_setup=false;
@@ -203,34 +224,13 @@ if($action==='logout'){
 if (is_auth() && !$need_setup && $action !== '') {
     csrf_check();
 
-    if ($action === 'lead_status') {
-        $id = (string)($_POST['id'] ?? '');
-        $st = (string)($_POST['st'] ?? '');
-        if (preg_match('/^klio-[\w-]+$/', $id) && isset($STATUSES[$st])) {
-            $map = jread($F_STATUS, []);
-            $map[$id] = ['s'=>$st, 't'=>time()];
-            jwrite($F_STATUS, $map);
-            flash('Статус обновлён: «' . $STATUSES[$st] . '»');
+    if ($action === 'lead_status'||$action === 'lead_delete') {
+        $id=(string)($_POST['id']??'');$st=$action==='lead_delete'?'deleted':(string)($_POST['st']??'');
+        if(preg_match('/^klio-[\\w-]+$/',$id)&&($st==='deleted'||isset($STATUSES[$st]))) {
+            try {panel_lead_change($id,$st);flash($st==='deleted'?'Заявка удалена из списков; история сохранена.':'Статус обновлён: «'.$STATUSES[$st].'»');}
+            catch(Throwable $e){flash('Не удалось изменить заявку.',false);}
         }
-        header('Location: ' . safe_back($_POST['back'] ?? '')); exit;
-    }
-
-    if ($action === 'lead_delete') {
-        $id = (string)($_POST['id'] ?? '');
-        if (preg_match('/^klio-[\w-]+$/', $id) && file_exists($F_LEADS)) {
-            $lines = file($F_LEADS, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
-            $keep = [];
-            foreach ($lines as $ln) {
-                $j = json_decode($ln, true);
-                if (!is_array($j) || ($j['id'] ?? '') !== $id) $keep[] = $ln;
-            }
-            file_put_contents($F_LEADS, implode("\n", $keep) . ($keep ? "\n" : ''), LOCK_EX);
-            $map = jread($F_STATUS, []);
-            unset($map[$id]);
-            jwrite($F_STATUS, $map);
-            flash('Заявка удалена.');
-        }
-        header('Location: ' . safe_back($_POST['back'] ?? '')); exit;
+        header('Location: '.safe_back($_POST['back']??''));exit;
     }
 
     /* ================= ИНТЕГРАЦИЯ DIKIDI → Google Calendar → CRM (ТЗ №4) ================= */
@@ -484,7 +484,7 @@ if (is_auth() && !$need_setup && $action !== '') {
 /* ---------- CSV-экспорт ---------- */
 if (is_auth() && !$need_setup && ($_GET['export'] ?? '') === 'csv') {
     $leads = load_leads();
-    $map = jread($F_STATUS, []);
+    $map = klio_lead_statuses($DATA_DIR);
     header('Content-Type: text/csv; charset=utf-8');
     header('Content-Disposition: attachment; filename="klio-leads-' . date('Ymd') . '.csv"');
     echo "\xEF\xBB\xBF"; /* BOM для Excel */
@@ -652,7 +652,7 @@ if ($flash) echo '<div class="flash ' . ($flash[1] ? 'ok' : 'err') . '">' . e($f
 /* ================= ГЛАВНАЯ ================= */
 if ($page === 'dashboard') {
     $leads = load_leads();
-    $map = jread($F_STATUS, []);
+    $map = klio_lead_statuses($DATA_DIR);
     $today = date('d.m.Y');
     $weekAgo = time() - 7 * 86400;
     $cntToday = 0; $cntWeek = 0; $cntNew = 0; $cntWork = 0;
@@ -691,7 +691,7 @@ if ($page === 'dashboard') {
 /* ================= ЗАЯВКИ ================= */
 if ($page === 'leads') {
     $leads = load_leads();
-    $map = jread($F_STATUS, []);
+    $map = klio_lead_statuses($DATA_DIR);
     $fst = $_GET['st'] ?? '';
     $days = (int)($_GET['days'] ?? 0);
     $minTs = $days > 0 ? time() - $days * 86400 : 0;
@@ -735,7 +735,7 @@ if ($page === 'leads') {
             echo '<input type="hidden" name="action" value="lead_status"><input type="hidden" name="id" value="' . e($l['id'] ?? '') . '"><input type="hidden" name="st" value="' . $k . '"><input type="hidden" name="back" value="' . e($back) . '">',
                  '<button class="btn ghost">' . e($v) . '</button></form>';
         }
-        echo '<form method="post" style="display:inline" onsubmit="return confirm(\'Удалить заявку безвозвратно?\')">'; csrf_field();
+        echo '<form method="post" style="display:inline" onsubmit="return confirm(\'Удалить заявку из списка? История сохранится.\')">'; csrf_field();
         echo '<input type="hidden" name="action" value="lead_delete"><input type="hidden" name="id" value="' . e($l['id'] ?? '') . '"><input type="hidden" name="back" value="' . e($back) . '">',
              '<button class="btn" style="background:#c9c0ae;color:#5c5545">✕</button></form>',
              '</div></div>';

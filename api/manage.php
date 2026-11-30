@@ -33,6 +33,8 @@ function out($arr, $code = 200){ http_response_code($code); echo json_encode($ar
 function jread($f, $def){ if (!file_exists($f)) return $def; $j = json_decode((string)file_get_contents($f), true); return is_array($j) ? $j : $def; }
 function jwrite($f, $d){ file_put_contents($f, json_encode($d, JSON_UNESCAPED_UNICODE), LOCK_EX); }
 require_once __DIR__.'/master-catalog.php';
+require_once __DIR__.'/lead-status.php';
+require_once __DIR__.'/event-log.php';
 
 /* ----- журнал «История действий»: только добавление, без API на изменение/удаление ----- */
 function hist_log($type, $obj, $oid, $title, $info, $user, $src, $extra = []){
@@ -47,13 +49,7 @@ function hist_log($type, $obj, $oid, $title, $info, $user, $src, $extra = []){
         'title' => (string)$title,
         'info'  => (string)$info,
     ], $extra);
-    $buf = jread($F_EV, ['seq'=>0, 'items'=>[]]);
-    $buf['seq'] = (int)($buf['seq'] ?? 0) + 1;
-    $ev['seq'] = $buf['seq'];
-    @file_put_contents($F_HIST, json_encode($ev, JSON_UNESCAPED_UNICODE) . "\n", FILE_APPEND | LOCK_EX);
-    $buf['items'][] = $ev;
-    if (count($buf['items']) > 300) $buf['items'] = array_slice($buf['items'], -300);
-    jwrite($F_EV, $buf);
+    try {$ev=klio_event_append(dirname($F_EV),$ev);} catch(Throwable $e) {error_log('CLIO: change saved, event append failed');return $ev;}
     push_later($ev); /* системные пуши команде — отправятся после ответа клиенту */
     return $ev;
 }
@@ -362,10 +358,10 @@ function lead_row($j){
         }
     }
     return ['id'=>$j['id'], 'ts'=>(int)($j['ts'] ?? 0), 'date'=>$j['date'] ?? '', 'name'=>$j['name'] ?? '', 'phone'=>$j['phone'] ?? '',
-            'type'=>$j['type'] ?? '', 'page'=>$j['page'] ?? '', 'fields'=>$f, 'wdate'=>$wdate, 'wtime'=>$wtime];
+            'type'=>$j['type'] ?? '', 'page'=>$j['page'] ?? '', 'fields'=>$f, 'wdate'=>$wdate, 'wtime'=>$wtime, 'master_id'=>klio_lead_master_id($j)];
 }
 if ($action === 'leads') {
-    $proc = jread($F_LEADSP, []);
+    $proc = klio_lead_statuses($DATA);
     $wantDone = !empty($_GET['done']); /* done=1 — обработанные заявки (для секции «Обработанные») */
     $rows = [];
     if (file_exists($F_LEADS)) {
@@ -385,7 +381,7 @@ if ($action === 'leads') {
                 $r['done_t'] = (int)$p['done'];
                 $rows[] = $r;
             } else {
-                if ($p) continue; /* обработана или удалена */
+                if (!empty($p['done'])||!empty($p['del'])) continue; /* обработана или удалена */
                 $rows[] = lead_row($j);
             }
         }
@@ -403,11 +399,12 @@ if ($action === 'lead_done') {
     register_shutdown_function(function()use($leadLock){flock($leadLock,LOCK_UN);fclose($leadLock);});
     $id = (string)($body['id'] ?? '');
     if (!preg_match('/^klio-[\w-]+$/', $id)) out(['ok'=>false], 400);
-    $proc = jread($F_LEADSP, []);
-    $proc[$id] = ['done'=>time(), 'by'=>$me['name']];
-    if (count($proc) > 3000) $proc = array_slice($proc, -3000, null, true);
-    jwrite($F_LEADSP, $proc);
+    $proc = klio_lead_statuses($DATA);
     $snap = lead_find($F_LEADS, $id);
+    if (!$snap) out(['ok'=>false,'err'=>'Заявка не найдена.'],404);
+    if (!empty($proc[$id]['done'])) out(['ok'=>true]);
+    if (!empty($proc[$id]['del'])) out(['ok'=>false,'err'=>'Заявка закрыта.'],409);
+    try {klio_lead_status_write_locked($DATA,$id,'done',$me['name']);} catch(Throwable $e) {out(['ok'=>false,'err'=>'Ошибка сохранения статуса.'],503);}
     if ($snap) {
         $r = lead_row($snap);
         hist_log('lead_done', 'lead', $id, 'Заявка обработана',
@@ -423,10 +420,10 @@ if ($action === 'lead_delete') {
     $id = (string)($body['id'] ?? '');
     if (!preg_match('/^klio-[\w-]+$/', $id)) out(['ok'=>false], 400);
     $snap = lead_find($F_LEADS, $id);
-    $proc = jread($F_LEADSP, []);
-    $proc[$id] = ['del'=>time(), 'by'=>$me['name']];
-    if (count($proc) > 3000) $proc = array_slice($proc, -3000, null, true);
-    jwrite($F_LEADSP, $proc);
+    $proc = klio_lead_statuses($DATA);
+    if (!$snap) out(['ok'=>false,'err'=>'Заявка не найдена.'],404);
+    if (($proc[$id]['s']??'')==='deleted') out(['ok'=>true]);
+    try {klio_lead_status_write_locked($DATA,$id,'deleted',$me['name']);} catch(Throwable $e) {out(['ok'=>false,'err'=>'Ошибка сохранения статуса.'],503);}
     if ($snap) {
         $r = lead_row($snap);
         hist_log('lead_delete', 'lead', $id, 'Заявка удалена',

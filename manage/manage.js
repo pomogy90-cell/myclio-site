@@ -326,6 +326,7 @@ function poll(){
         if (ev.user !== S.name) toast((ev.type === 'cash_payout' ? '💸' : '🏦') + ' <b>' + esc(ev.title || 'Касса') + '</b><br><small>' + esc(ev.info || '') + (ev.user ? ' · ' + esc(ev.user) : '') + '</small>');
         return;
       }
+      if (ev.obj === 'lead' && ev.type !== 'lead_new') { if (S.view === 'leads') renderLeads(); else api('action=leads').then(function(x){ S.leadsCount=(x.leads||[]).length;updateBadges(); }).catch(function(){}); return; }
       if (ev.type !== 'lead_new') return;
       toast('🔔 <b>Новая заявка</b><br><small>' + esc(ev.info || '') + '</small>');
       S.leadsCount = (S.leadsCount || 0) + 1;

@@ -24,8 +24,8 @@ function emp_time($t){return is_string($t)&&preg_match('/^(?:[01]\d|2[0-3]):[0-5
 function emp_shifts($me){global $DATA;$all=jread($DATA.'/employee-shifts.json',[]);return array_values(array_filter($all[$me['master_id']]??[],function($s){return is_array($s)&&emp_date($s['date']??null);}));}
 function emp_leads($me){
     global $F_LEADS,$F_LEADSP;
-    $items=[];$proc=jread($F_LEADSP,[]);
-    if(is_file($F_LEADS)){$f=fopen($F_LEADS,'rb');if($f){while(($l=fgets($f))!==false){$x=json_decode($l,true);if(is_array($x)&&($x['master_id']??'')===$me['master_id']&&!empty($x['id']))$items[$x['id']]=$x;}fclose($f);}}
+    $items=klio_lead_latest($F_LEADS);$proc=klio_lead_statuses(dirname($F_LEADSP));
+    $items=array_filter($items,function($x)use($me,$proc){return klio_lead_master_id($x)===$me['master_id']&&($proc[$x['id']]['s']??'')!=='deleted';});
     $out=[];foreach($items as $x){$p=$proc[$x['id']]??[];$r=lead_row($x);$r['service']=$x['fields']['Услуга']??'';$r['comment']=$x['fields']['Комментарий']??'';$r['status']=!empty($p['done'])?'done':(!empty($p['del'])?'canceled':'new');$out[]=$r;}return array_reverse($out);
 }
 function emp_history($me){
@@ -87,15 +87,14 @@ function emp_dispatch($action,$body,$me,$method){
             $n=trim((string)($body['name']??''));$s=(string)($body['service']??'');$d=$body['wdate']??null;$t=$body['wtime']??null;
             if($n===''||!emp_date($d)||!emp_time($t))out(['ok'=>false,'err'=>'Проверьте поля заявки.'],422);
             emp_service($p,$s);$id=$id?:'klio-emp-'.bin2hex(random_bytes(12));
-            $item=['id'=>$id,'ts'=>time(),'date'=>$old['date']??date('Y-m-d'),'type'=>'employee','page'=>'app','master_id'=>$me['master_id'],'name'=>mb_substr($n,0,80),'phone'=>mb_substr((string)($body['phone']??''),0,30),'fields'=>['Услуга'=>$s,'Желаемая дата'=>$d,'Желаемое время'=>$t,'Комментарий'=>mb_substr((string)($body['comment']??''),0,500)]];
+            $item=['id'=>$id,'ts'=>time(),'date'=>$old['date']??date('Y-m-d'),'type'=>'employee','page'=>'app','master_id'=>$me['master_id'],'name'=>mb_substr($n,0,80),'phone'=>mb_substr((string)($body['phone']??''),0,30),'fields'=>['Мастер'=>$p['name'],'ID мастера'=>$me['master_id'],'Направление'=>emp_service($p,$s),'Услуга'=>$s,'Желаемая дата'=>$d,'Желаемое время'=>$t,'Комментарий'=>mb_substr((string)($body['comment']??''),0,500)]];
             if(file_put_contents($F_LEADS,json_encode($item,JSON_UNESCAPED_UNICODE)."\n",FILE_APPEND|LOCK_EX)===false)out(['ok'=>false,'err'=>'Ошибка записи.'],503);
             hist_log('employee_lead_save','lead',$id,'Заявка сохранена',$n.' · '.$s,$me['name'],$me['src'],['spec_id'=>$me['master_id']]);
             out(['ok'=>true,'item'=>$item]);
         }
         if(!$old)out(['ok'=>false,'err'=>'Заявка недоступна.'],403);
-        $proc=jread($F_LEADSP,[]);if(isset($proc[$id]))out(['ok'=>true]);
-        $proc[$id]=[$action==='lead_done'?'done':'del'=>time(),'by'=>$me['name']];
-        jwrite($F_LEADSP,$proc);hist_log($action,'lead',$id,$action==='lead_done'?'Заявка обработана':'Заявка отменена',$old['name'],$me['name'],$me['src'],['spec_id'=>$me['master_id']]);out(['ok'=>true]);
+        $proc=klio_lead_statuses($DATA);if(!empty($proc[$id]['done'])||!empty($proc[$id]['del']))out(['ok'=>true]);
+        try {klio_lead_status_write_locked($DATA,$id,$action==='lead_done'?'done':'cancel',$me['name']);} catch(Throwable $e) {out(['ok'=>false,'err'=>'Ошибка сохранения статуса.'],503);}hist_log($action,'lead',$id,$action==='lead_done'?'Заявка обработана':'Заявка отменена',$old['name'],$me['name'],$me['src'],['spec_id'=>$me['master_id']]);out(['ok'=>true]);
     }
     out(['ok'=>false,'err'=>'Недостаточно прав.'],403);
 }

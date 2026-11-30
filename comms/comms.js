@@ -2,6 +2,7 @@
   'use strict';
   let token, cursor, identity, contacts=[], events=[], ice=[], peer, call, timer, pc, stream, incoming, candidates=[], overlay, polling=false, pendingLocal=[], announced=false;
   const media=new Audio(); media.autoplay=true;
+  let muted=false;
   function account(){try{return location.pathname.startsWith('/employee/')?sessionStorage.getItem('klio_employee_token'):document.querySelector('#klioManage')?.dataset.token || JSON.parse(localStorage.getItem('klio_manage')||'{}').token;}catch(e){return null;}}
   async function api(body) {
     const url='/api/comms.php'+(!body&&cursor!==undefined?'?after='+cursor:'');
@@ -12,7 +13,7 @@
   function signal(kind,more={}){return api({kind,to:peer,data:{call,...more}});}
   function end(){
     clearTimeout(timer); if(pc){pc.onicecandidate=null;pc.onconnectionstatechange=null;pc.close();} stream?.getTracks().forEach(t=>t.stop());
-    pc=stream=call=peer=incoming=null; candidates=[];pendingLocal=[];announced=false;media.srcObject=null;render();
+    pc=stream=call=peer=incoming=null; muted=false; candidates=[];pendingLocal=[];announced=false;media.srcObject=null;render();
   }
   async function stop(){try{if(call)await signal('end');}finally{end();}}
   function expire(){clearTimeout(timer);timer=setTimeout(()=>stop().catch(end),60000);}
@@ -22,7 +23,7 @@
     stream=captured; pc=new RTCPeerConnection({iceServers:ice});
     stream.getTracks().forEach(t=>pc.addTrack(t,stream));pc.ontrack=e=>{media.srcObject=e.streams[0];media.play().catch(()=>{});};
     pc.onicecandidate=e=>{if(e.candidate&&call===active){const candidate=e.candidate.toJSON();if(!announced)pendingLocal.push(candidate);else signal('ice',{candidate}).catch(()=>{});}};
-    pc.onconnectionstatechange=()=>{if(!pc)return;if(pc.connectionState==='connected')clearTimeout(timer);if(pc.connectionState==='failed')stop().catch(end);render();};
+    pc.onconnectionstatechange=()=>{if(!pc)return;if(pc.connectionState==='connected')clearTimeout(timer);if(pc.connectionState==='failed'||pc.connectionState==='closed')stop().catch(end);render();};
   }
   async function announce(kind,description){
     await pc.setLocalDescription(description);
@@ -30,7 +31,7 @@
     announced=true;for(const candidate of pendingLocal.splice(0))await signal('ice',{candidate});
   }
   async function dial(to){
-    if(call)return; peer=to;call=crypto.randomUUID();expire();render();
+    if(call)return; if(!token||!identity||!contacts.some(c=>c.id===to))throw Error('Дождитесь подключения к сервису связи');peer=to;call=crypto.randomUUID();expire();render();
     try{await connect();const offer=await pc.createOffer();await announce('offer',offer);}
     catch(e){await stop().catch(end);throw e;}
   }
@@ -44,7 +45,7 @@
     if(e.kind==='message'){events.push({...e,text:data});if(!initial&&e.dest===identity&&!overlay)notice('Сообщение от '+name(e.sender));return;}
     if(e.dest!==identity)return;
     if(e.kind==='offer' && !call && Date.now()/1000-e.ts<55){
-      peer=e.sender;call=data.call;incoming=data.sdp;expire();show();notice('Входящий вызов: '+name(peer));return;
+      peer=e.sender;call=data.call;incoming=data.sdp;expire();show();overlay.querySelector('select').value=peer;render();notice('Входящий вызов: '+name(peer));return;
     }
     if(data.call!==call||e.sender!==peer)return;
     if(e.kind==='end')end();
@@ -67,6 +68,7 @@
     document.body.append(overlay);overlay.showModal();overlay.oncancel=e=>{e.preventDefault();close();};overlay.querySelector('select').onchange=render;
     overlay.onclick=async e=>{const act=e.target.dataset.act;if(!act)return;const to=overlay.querySelector('select').value,box=overlay.querySelector('textarea');
       try{if(act==='close')return close();if(act==='accept')return await accept();if(act==='end')return await stop();
+        if(act==='mute'&&stream){muted=!muted;stream.getAudioTracks().forEach(t=>{t.enabled=!muted;});render();return;}
         if(act==='phone'){const num=prompt('Ваш номер для обычных звонков');if(num)await api({kind:'phone',data:num.replace(/[ ()-]/g,'')});return;}
         if(!to)throw Error('Выберите собеседника');
         if(act==='send'&&box.value.trim()){await api({kind:'message',to,data:box.value.trim()});box.value='';await poll();}
@@ -78,7 +80,7 @@
   function render(){if(!overlay)return;const select=overlay.querySelector('select'),selected=select.value;
     select.replaceChildren(...contacts.map(c=>new Option(c.name,c.id)));if(contacts.some(c=>c.id===selected))select.value=selected;
     const list=overlay.querySelector('section');list.replaceChildren(...events.filter(e=>e.sender===select.value||e.dest===select.value).map(e=>{const p=document.createElement('p');p.textContent=(e.sender===identity?'Вы':name(e.sender))+': '+e.text;return p;}));
-    const status=overlay.querySelector('aside');status.replaceChildren();if(call){status.append((incoming?'Входящий звонок':pc?.connectionState==='connected'?'Идёт разговор':'Соединение')+' · '+name(peer)+' ');for(const [act,label] of [...(incoming?[['accept','Ответить']]:[]),['end','Завершить']]){const b=document.createElement('button');b.dataset.act=act;b.textContent=label;status.append(b);}}
+    const status=overlay.querySelector('aside');status.replaceChildren();if(call){status.append((incoming?'Входящий звонок':pc?.connectionState==='connected'?'Идёт разговор':'Соединение')+' · '+name(peer)+' ');for(const [act,label] of [...(incoming?[['accept','Ответить']]:[]),...(stream?[['mute',muted?'Включить микрофон':'Выключить микрофон']]:[]),['end',incoming?'Отклонить':'Завершить']]){const b=document.createElement('button');b.dataset.act=act;b.textContent=label;status.append(b);}}
   }
   document.addEventListener('click',e=>{if(e.target.closest('[data-klio-comms]'))show();});
   window.addEventListener('klio-open-comms',()=>{if(account())show();});

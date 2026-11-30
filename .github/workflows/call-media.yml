@@ -1,0 +1,29 @@
+name: CLIO WebRTC audio regression
+on:
+  push:
+    branches: [feature/v18-call-media]
+permissions:
+  contents: read
+jobs:
+  media:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: PHP runtime
+        run: |
+          php -v
+          if ! php -r 'exit(extension_loaded("mbstring") && extension_loaded("pdo_sqlite") ? 0 : 1);'; then
+            sudo apt-get update
+            sudo apt-get install -y php-cli php-mbstring php-sqlite3
+          fi
+      - name: Install Chromium test runner
+        run: |
+          python3 -m pip install playwright==1.51.0
+          python3 -m playwright install --with-deps chromium
+      - name: Existing HTTP regression
+        run: python3 tests/cross-channel.py
+      - name: WebRTC audio in both directions
+        run: |
+          node --check comms/comms.js
+          python3 tests/call-media.py

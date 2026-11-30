@@ -247,6 +247,12 @@ $me = token_check();
 if (!$me) out(['ok'=>false,'err'=>'Нужна авторизация.'], 401);
 
 if ($action === 'whoami') out(['ok'=>true, 'name'=>$me['name']]);
+if (strpos($action,'finance_')===0) {
+    define('KLIO_FINANCE_AUTH',true);
+    require_once __DIR__.'/finance.php';
+    fin_handle($action,$body,$me,$method);
+    out(['ok'=>false],404);
+}
 
 if ($action === 'bind') { /* привязать/сменить имя токена (вход через админку) */
     $name = mb_substr(trim((string)($body['name'] ?? '')), 0, 40);
@@ -466,7 +472,7 @@ if ($action === 'save') {
             'id'=>'b' . $b['seq'], 'date'=>$date, 'start'=>$start, 'end'=>$end,
             'client'=>$client, 'phone'=>$phone, 'dir'=>$dir, 'service'=>$serv, 'services'=>$services, 'spec'=>$spec, 'comment'=>$comm,
             'done'=>$done, 'amount'=>$amount, 'pay'=>$pay, 'reward'=>$reward, 'state'=>$state,
-            'cash_at'=>null,
+            'cash_at'=>null, 'paid_at'=>($amount!==null && $amount>0 && $pay && $state==='')?$now:null,
             'history'=>[['t'=>$now, 'u'=>$user, 'm'=>'Создана запись']],
             'v'=>$ver,
         ];
@@ -514,6 +520,7 @@ if ($action === 'save') {
     $it['client'] = $client; $it['phone'] = $phone; $it['comment'] = $comm;
     $it['dir'] = $dir; $it['service'] = $serv; $it['services'] = $services; $it['spec'] = $spec;
     $it['done'] = $done; $it['amount'] = $amount; $it['pay'] = $pay; $it['reward'] = $reward; $it['state'] = $state;
+    if (empty($it['paid_at']) && $amount!==null && $amount>0 && $pay && $state==='' && (empty($old['amount']) || empty($old['pay']))) $it['paid_at']=$now;
     /* метка поступления наличных: ставится один раз при первой фиксации оплаты «Наличные»;
        записи, закрытые до появления кассы, метку не получают и в учёт не попадают */
     if ($pay === 'cash' && $amount !== null && $amount > 0 && $state === '' && empty($it['cash_at'])) $it['cash_at'] = $now;
@@ -693,6 +700,18 @@ if ($action === 'cash_payout') {
 /* ================= CASH_DEPOSIT: ручное внесение наличных в кассу (28.11-В17, ТЗ-5 п.3) =================
    Внесение — самостоятельная операция с наличными: НЕ выручка, НЕ вознаграждение, прибыльность не меняет. */
 if ($action === 'cash_deposit') {
+    $rental = ($body['finance_category'] ?? '') === 'rental_income';
+    $extra = [];
+    if ($rental) {
+        foreach (['tenant','space','rental_period'] as $k) {
+            $v = $body[$k] ?? '';
+            if (!is_string($v) || trim($v)==='') out(['ok'=>false,'err'=>'Укажите арендатора, помещение и период аренды.'],400);
+            $extra[$k] = mb_substr(trim($v),0,300);
+        }
+        $extra['finance_category']='rental_income';
+        if (!is_scalar($body['amount']??null) || !preg_match('/^\d{1,9}$/D',(string)$body['amount'])) out(['ok'=>false,'err'=>'Касса В17 принимает целые рубли.'],400);
+        if (!is_string($body['op']??null) || !preg_match('/^[a-zA-Z0-9_-]{8,64}$/D',$body['op'])) out(['ok'=>false,'err'=>'Неверный ID операции.'],400);
+    }
     $amount = $body['amount'] ?? null;
     $amount = ($amount === '' || $amount === null) ? null : (int)$amount;
     $source  = mb_substr(trim((string)($body['source'] ?? '')), 0, 160);
@@ -726,7 +745,7 @@ if ($action === 'cash_deposit') {
     $maxId = 0;
     foreach ($cash['deposits'] as $d) if (preg_match('/^d(\d+)$/', (string)($d['id'] ?? ''), $m)) $maxId = max($maxId, (int)$m[1]);
     $it = ['id'=>'d' . ($maxId + 1), 'op'=>$op, 't'=>$now, 'amount'=>$amount,
-           'source'=>$source, 'comment'=>$comment, 'by'=>$me['name'] !== '' ? $me['name'] : '—'];
+           'source'=>$source, 'comment'=>$comment, 'by'=>$me['name'] !== '' ? $me['name'] : '—'] + $extra;
     $cash['deposits'][] = $it;
     rewind($fp); ftruncate($fp, 0);
     fwrite($fp, json_encode($cash, JSON_UNESCAPED_UNICODE));
@@ -738,6 +757,7 @@ if ($action === 'cash_deposit') {
         ['fin'=>1, 'after'=>[
             'Сумма'=>number_format($amount, 0, '', ' ') . ' ₽',
             'Источник'=>$source,
+            'Категория'=>$rental?'Арендный доход':'Ручное внесение',
             'Комментарий'=>$comment !== '' ? $comment : '—']]);
     out(['ok'=>true, 'cash'=>cash_public($cash, book_load())]);
 }

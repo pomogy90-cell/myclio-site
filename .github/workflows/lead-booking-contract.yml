@@ -1,0 +1,26 @@
+name: CLIO step 2 unified booking API
+on:
+  push:
+    branches: [feature/v18-step2-unified-booking]
+permissions:
+  contents: read
+jobs:
+  booking:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: PHP runtime
+        run: |
+          if ! php -r 'exit(extension_loaded("pdo_sqlite") && extension_loaded("mbstring") ? 0 : 1);'; then
+            sudo apt-get update
+            sudo apt-get install -y php-cli php-sqlite3 php-mbstring
+          fi
+      - name: Syntax
+        run: |
+          php -l api/lead.php
+          php -l api/lead-contract.php
+          php -l api/client-lead-identity.php
+      - name: Previous step regression
+        run: python3 tests/lead-client-identity.py
+      - name: Unified booking and concurrent retries
+        run: python3 tests/lead-booking-contract.py

@@ -23,8 +23,9 @@ if (strlen($raw) > 20000) rej(413, 'too_big');
 $data = json_decode($raw, true);
 if (!is_array($data)) rej(400, 'bad_json');
 
-$fields = $data['fields'] ?? [];
-if (!is_array($fields)) rej(400, 'bad_fields');
+require_once __DIR__.'/lead-contract.php';
+$request=klio_booking_request($data);
+$fields=$request['fields'];
 
 /* бот-ловушка: отвечаем «успехом», но ничего не сохраняем */
 if (!empty($fields['__hp'])) { echo json_encode(['status'=>'accepted','id'=>'x'.bin2hex(random_bytes(4))]); exit; }
@@ -46,6 +47,7 @@ $phone = preg_replace('/\D/', '', fld($fields, 'Телефон'));
 if (strlen($phone) === 11 && $phone[0] === '8') $phone = '7' . substr($phone, 1);
 
 if (mb_strlen($name) < 2 || !preg_match('/^7\d{10}$/', $phone)) rej(422, 'invalid_name_or_phone');
+$fields['Имя']=$name;$fields['Телефон']='+'.$phone;
 
 /* Check the currently published master/service pair before storing a request. */
 require_once __DIR__.'/master-catalog.php';
@@ -67,18 +69,8 @@ $log = $dir . '/leads.jsonl';
 $now = time();
 $ip  = $_SERVER['REMOTE_ADDR'] ?? '';
 
-if (file_exists($log)) {
-    $lines = array_slice(file($log, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [], -300);
-    foreach ($lines as $ln) {
-        $j = json_decode($ln, true);
-        if (!$j) continue;
-        $recent = ($now - (int)($j['ts'] ?? 0)) < 60;
-        if ($recent && (($j['ip'] ?? '') === $ip || ($j['phone'] ?? '') === $phone)) rej(429, 'rate_limit');
-    }
-}
-
 /* собираем чистую запись */
-$id   = 'klio-' . date('ymd') . '-' . bin2hex(random_bytes(3));
+$id   = 'klio-' . date('ymd') . '-' . bin2hex(random_bytes(12));
 $type = mb_substr(trim((string)($data['type'] ?? 'Заявка')), 0, 60);
 $clean = [];
 foreach ($fields as $k => $v) {
@@ -100,12 +92,17 @@ $rec = [
     'id' => $id, 'ts' => $now, 'date' => date('d.m.Y H:i'),
     'type' => $type, 'name' => $name, 'phone' => $phone, 'client_id' => $clientId,
     'fields' => $clean, 'utm' => $utm, 'master_id' => $assignedMasterId,
-    'page' => mb_substr((string)($data['page'] ?? ''), 0, 120),
+    'page' => $request['page'], 'source'=>$request['source'], 'schema_version'=>1,
+    'booking'=>klio_booking_detail($clean,$assignedMasterId),
+    'request_id'=>$request['request_id'],
+    'request_scope'=>klio_booking_scope($clientId,$phone,$ip),
     'ip' => $ip,
 ];
 
-$saved = @file_put_contents($log, json_encode($rec, JSON_UNESCAPED_UNICODE) . "\n", FILE_APPEND | LOCK_EX);
-if ($saved === false) rej(500, 'save_failed'); /* данных нет — честно говорим об ошибке */
+$rec['request_hash']=klio_booking_fingerprint($clean,$rec['booking']);
+$stored=klio_booking_store($dir,$log,$rec);
+if(isset($stored['error']))rej($stored['status'],$stored['error']);
+if($stored['replayed'])klio_booking_accept($stored['id'],true);
 
 /* журнал «История действий» + лента событий для уведомлений (общий с manage.php формат) */
 $wd = ''; $wt = '';
@@ -115,7 +112,7 @@ foreach ($clean as $k => $v) {
 }
 $evInfo = trim($name . ' · ' . ($clean['Услуга'] ?? $type) . ($wd !== '' ? ' · ' . $wd : '') . ($wt !== '' ? ' ' . $wt : ''));
 $ev = [
-    't' => $now, 'user' => 'Сайт', 'src' => (($data['page'] ?? '') === 'app' ? 'app' : 'site'),
+    't' => $now, 'user' => $request['source']==='app'?'Приложение клиента':'Сайт', 'src' => $request['source'],
     'type' => 'lead_new', 'obj' => 'lead', 'oid' => $id,
     'title' => 'Новая заявка', 'info' => $evInfo,
     'client' => $name, 'phone' => $phone, 'service' => (string)($clean['Услуга'] ?? ''), 'spec_id' => $assignedMasterId,
@@ -143,4 +140,4 @@ $body .= "\n—\nВсе заявки хранятся на хостинге: api
 $headers = "From: сайт КЛИО <noreply@myclio.ru>\r\nContent-Type: text/plain; charset=utf-8\r\n";
 /* Mail disabled on staging. */
 
-echo json_encode(['status' => 'accepted', 'id' => $id], JSON_UNESCAPED_UNICODE);
+klio_booking_accept($id);

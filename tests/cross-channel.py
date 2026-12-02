@@ -1,5 +1,6 @@
 """Isolated localhost integration tests. No production credentials, endpoints or data."""
-import concurrent.futures, signal, datetime, http.cookiejar, json, os, pathlib, re, secrets, shutil, socket, subprocess, tempfile, time
+import signal as process_signal
+import concurrent.futures, datetime, http.cookiejar, json, os, pathlib, re, secrets, shutil, socket, subprocess, tempfile, time
 import urllib.request, urllib.error, urllib.parse
 root=pathlib.Path(__file__).resolve().parents[1]
 passwords={x:secrets.token_urlsafe(24) for x in ("owner","admin","employee","other")}
@@ -229,4 +230,4 @@ ka_create($o,['login'=>'other-fixture','password'=>getenv('FIX_OTHER'),'name'=>'
         assert seq==sorted(set(seq))
         print("PASS soft deletion, append-only lead and event history, monotonic sequence",flush=True)
     finally:
-        os.killpg(server.pid,signal.SIGTERM);server.wait(timeout=5)
+        os.killpg(server.pid,process_signal.SIGTERM);server.wait(timeout=5)

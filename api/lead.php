@@ -29,6 +29,17 @@ if (!is_array($fields)) rej(400, 'bad_fields');
 /* бот-ловушка: отвечаем «успехом», но ничего не сохраняем */
 if (!empty($fields['__hp'])) { echo json_encode(['status'=>'accepted','id'=>'x'.bin2hex(random_bytes(4))]); exit; }
 
+/* Bind to the authenticated customer, never to a client-supplied ID or phone.
+   If a supplied account session fails validation, do not silently create a guest lead. */
+require_once __DIR__.'/client-lead-identity.php';
+try {$identity=klio_lead_identity();} catch(KlioLeadIdentityError $e){rej($e->httpStatus,$e->getMessage());}
+unset($fields['client_id'],$fields['clientId'],$fields['ID клиента'],$fields['Идентификатор клиента']);
+$clientId=$identity['id']??null;
+if($identity!==null){
+    $fields['Имя']=$identity['name'];
+    $fields['Телефон']='+'.$identity['phone'];
+}
+
 function fld($f, $k){ return isset($f[$k]) ? trim((string)$f[$k]) : ''; }
 $name  = mb_substr(fld($fields, 'Имя'), 0, 80);
 $phone = preg_replace('/\D/', '', fld($fields, 'Телефон'));
@@ -87,7 +98,7 @@ if (!empty($data['utm']) && is_array($data['utm'])) {
 
 $rec = [
     'id' => $id, 'ts' => $now, 'date' => date('d.m.Y H:i'),
-    'type' => $type, 'name' => $name, 'phone' => $phone,
+    'type' => $type, 'name' => $name, 'phone' => $phone, 'client_id' => $clientId,
     'fields' => $clean, 'utm' => $utm, 'master_id' => $assignedMasterId,
     'page' => mb_substr((string)($data['page'] ?? ''), 0, 120),
     'ip' => $ip,
@@ -108,7 +119,7 @@ $ev = [
     'type' => 'lead_new', 'obj' => 'lead', 'oid' => $id,
     'title' => 'Новая заявка', 'info' => $evInfo,
     'client' => $name, 'phone' => $phone, 'service' => (string)($clean['Услуга'] ?? ''), 'spec_id' => $assignedMasterId,
-    'snap' => ['id'=>$id, 'ts'=>$now, 'date'=>$rec['date'], 'name'=>$name, 'phone'=>$phone, 'type'=>$type, 'fields'=>$clean, 'wdate'=>$wd, 'wtime'=>$wt],
+    'snap' => ['id'=>$id, 'client_id'=>$clientId, 'master_id'=>$assignedMasterId, 'ts'=>$now, 'date'=>$rec['date'], 'name'=>$name, 'phone'=>$phone, 'type'=>$type, 'fields'=>$clean, 'wdate'=>$wd, 'wtime'=>$wt],
 ];
 require_once __DIR__.'/event-log.php';
 try {$ev=klio_event_append($dir,$ev);} catch(Throwable $e) {error_log('CLIO: lead saved, event append failed');}

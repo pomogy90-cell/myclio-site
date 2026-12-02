@@ -1,0 +1,37 @@
+name: CLIO step 1 client identity
+on:
+  push:
+    branches: [feature/v18-step1-client-identity]
+permissions:
+  contents: read
+jobs:
+  identity:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Runtime
+        run: |
+          if ! php -r 'exit(extension_loaded("pdo_sqlite") && extension_loaded("mbstring") ? 0 : 1);'; then
+            sudo apt-get update
+            sudo apt-get install -y php-cli php-sqlite3 php-mbstring
+          fi
+      - name: PHP syntax
+        run: |
+          php -l api/lead.php
+          php -l api/client-lead-identity.php
+      - name: Isolated HTTP integration tests
+        run: python3 tests/lead-client-identity.py
+      - name: Package only step 1 changes
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('Klio-Step1-Client-Identity.zip','w',zipfile.ZIP_DEFLATED) as z:
+              for f in ['api/lead.php','api/client-lead-identity.php']:
+                  z.write(f,f)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Klio-Step1-Client-Identity
+          path: Klio-Step1-Client-Identity.zip
+          if-no-files-found: error
+          retention-days: 14

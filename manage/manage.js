@@ -222,11 +222,19 @@ function handleDeepLink(){
     if (!open) return;
     if(open==='comms'){window.dispatchEvent(new Event('klio-open-comms'));return;}
     if (open === 'hist') { S.view = 'hist'; renderShell(); return; }
-    if (open.indexOf('lead:') === 0) {
-      var lid = open.slice(5);
+    var confirmFromPanel=S.panel&&open.indexOf('confirm:')===0;
+    if (open.indexOf('lead:') === 0 || confirmFromPanel) {
+      var lid = open.slice(confirmFromPanel?8:5);
       api('action=leads').then(function(j){
         var l = (j.leads || []).filter(function(x){ return x.id === lid; })[0];
-        if (l) { S.view = 'leads'; renderShell(); setTimeout(function(){ openLeadCard(l); }, 350); }
+        if (l) { S.view = 'leads'; renderShell(); setTimeout(function(){ openLeadCard(l); if(confirmFromPanel){var b=document.getElementById('mlBook');if(b)b.click();} }, 350); }
+        else if(confirmFromPanel){
+          api('action=leads&done=1').then(function(done){
+            var processed=(done.leads||[]).find(function(x){return x.id===lid;});
+            if(processed&&processed.booking_id&&S.items[processed.booking_id]&&!S.items[processed.booking_id].deleted)openCard(processed.booking_id);
+            else {S.view='hist';S.hf.oid=lid;renderShell();}
+          }).catch(function(){S.view='hist';S.hf.oid=lid;renderShell();});
+        }
         else { S.view = 'hist'; S.hf.oid = lid; renderShell(); } /* заявка уже обработана/удалена — покажем её историю */
       }).catch(function(){});
       return;
@@ -1192,7 +1200,9 @@ function openCard(bid, soft, prefill){
     return o+list.map(function(s){return '<option'+(sel===s?' selected':'')+'>'+esc(s)+'</option>';}).join('');
   }
   var curDur = t2m(it.end) - t2m(it.start);
+  var panelConfirmation=!!(S.panel&&isNew&&prefill&&prefill.source_lead);
   var durOpts = durOptsFor(it.dir, curDur);
+  if(panelConfirmation)durOpts='<option value="" selected>Выберите длительность</option>'+durOpts.replace(/ selected/g,'');
   var timeOpts = '';
   var onGrid = false;
   for (var tm = WORK_START*60; tm <= WORK_END*60-15; tm += 15) { if (it.start === m2t(tm)) onGrid = true; timeOpts += '<option' + (it.start===m2t(tm)?' selected':'') + '>' + m2t(tm) + '</option>'; }
@@ -1347,7 +1357,9 @@ function openCard(bid, soft, prefill){
     });
   }
   function fillSpec(){ var keep = $('mcSpec').value; $('mcSpec').innerHTML = specOptsFor($('mcDir').value, keep, svcNames(), false); }
-  function fillDur(){ var keep = +$('mcDur').value; $('mcDur').innerHTML = durOptsFor($('mcDir').value, keep); }
+  function fillDur(){ var keep = +$('mcDur').value; $('mcDur').innerHTML = durOptsFor($('mcDir').value, keep);
+    if(panelConfirmation&&!keep)$('mcDur').innerHTML='<option value="" selected>Выберите длительность</option>'+$('mcDur').innerHTML.replace(/ selected/g,'');
+  }
   $('mcDir').onchange = function(){ refillSvcSelects(); fillSpec(); fillDur(); markDirty(); renderFree(); updSvcPrice(); };
   /* свободные окна: на основании существующих записей специалиста */
   function renderFree(){
@@ -1448,6 +1460,8 @@ function openCard(bid, soft, prefill){
     };
   }
   function doSave(extra){
+    if(panelConfirmation&&!+$('mcDur').value){toast('Укажите длительность услуги');return;}
+    if(panelConfirmation&&t2m($('mcStart').value)+ +$('mcDur').value>WORK_END*60){toast('Запись выходит за рабочее время');return;}
     var data = collect();
     if (extra) for (var k in extra) data[k] = extra[k];
     data.action = 'save';

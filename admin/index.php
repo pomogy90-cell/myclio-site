@@ -171,9 +171,9 @@ function throttle_clear(){
 /* ---------- данные заявок ---------- */
 $STATUSES = ['new'=>'Новая','called'=>'Перезвонили','booked'=>'Записан','done'=>'Готово','cancel'=>'Отмена'];
 
-function load_leads(){
+function load_leads($map=null){
     global $F_LEADS,$DATA_DIR;
-    $latest=klio_lead_latest($F_LEADS);$map=klio_lead_statuses($DATA_DIR);
+    $latest=klio_lead_latest($F_LEADS);$map=$map??klio_lead_statuses($DATA_DIR);
     $latest=array_filter($latest,function($x)use($map){return ($map[$x['id']]['s']??'')!=='deleted';});
     return array_values(array_reverse($latest,true));
 }
@@ -511,6 +511,140 @@ if (is_auth() && !$need_setup && ($_GET['export'] ?? '') === 'csv') {
     exit;
 }
 
+function panel_live_render($page){
+    global $DATA_DIR,$F_RATING,$STATUSES;
+    $book=klio_lead_json($DATA_DIR.'/bookings.json');
+    $byLead=[];
+    foreach($book['items']??[] as $it)if(!empty($it['source_lead']))$byLead[$it['source_lead']]=$it;
+/* ================= ГЛАВНАЯ ================= */
+if ($page === 'dashboard') {
+    $map = klio_lead_statuses($DATA_DIR,$book);
+    $leads = load_leads($map);
+    $today = date('d.m.Y');
+    $weekAgo = time() - 7 * 86400;
+    $cntToday = 0; $cntWeek = 0; $cntNew = 0; $cntWork = 0;
+    foreach ($leads as $l) {
+        $ts = (int)($l['ts'] ?? 0);
+        $st = lead_status($l['id'] ?? '', $map);
+        if (strpos((string)($l['date'] ?? ''), $today) === 0) $cntToday++;
+        if ($ts >= $weekAgo) $cntWeek++;
+        if ($st === 'new') $cntNew++;
+        if ($st === 'called' || $st === 'booked') $cntWork++;
+    }
+    $rating = jread($F_RATING, ['rating'=>'—','count'=>0]);
+    echo '<h1>Главная<small>сводка по заявкам и рейтингу</small></h1>',
+         '<div class="cards">',
+         '<div class="stat"><b>' . $cntToday . '</b><span>заявок сегодня</span></div>',
+         '<div class="stat"><b>' . $cntWeek . '</b><span>за последние 7 дней</span></div>',
+         '<div class="stat"><b>' . $cntNew . '</b><span>новых (ждут звонка)</span></div>',
+         '<div class="stat"><b>' . e($rating['rating']) . ' · ' . (int)$rating['count'] . '</b><span>рейтинг на Яндекс.Картах</span></div>',
+         '</div>';
+    echo '<div class="panel"><h2>Последние заявки</h2>';
+    if (!$leads) echo '<p style="color:var(--mut)">Заявок пока нет. Как только клиент оставит заявку на сайте или в приложении — она появится здесь.</p>';
+    foreach (array_slice($leads, 0, 5) as $l) {
+        $st = lead_status($l['id'] ?? '', $map);
+        echo '<div style="display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);flex-wrap:wrap">',
+             '<span><b>' . e($l['name'] ?? '') . '</b> · <span style="color:var(--red);font-weight:700">' . e($l['phone'] ?? '') . '</span><br>',
+             '<small style="color:var(--mut)">' . e($l['date'] ?? '') . ' · ' . e($l['type'] ?? '') . '</small></span>',
+             '<span class="badge b-' . e($st) . '">' . e($STATUSES[$st]) . '</span></div>';
+    }
+    if ($leads) echo '<div style="margin-top:14px"><a class="btn ghost sm" href="index.php?p=leads">Все заявки →</a></div>';
+    echo '</div>',
+         '<div class="panel"><h2>Быстрые действия</h2>',
+         '<a class="btn sm" href="index.php?p=content" style="margin-right:8px">Обновить рейтинг / цены</a>',
+         '<a class="btn gold sm" href="index.php?p=leads&export=csv">Скачать заявки (CSV)</a></div>';
+}
+
+/* ================= ЗАЯВКИ ================= */
+if ($page === 'leads') {
+    $map = klio_lead_statuses($DATA_DIR,$book);
+    $leads = load_leads($map);
+    $fst = is_string($_GET['st']??null)&&isset($STATUSES[$_GET['st']])?$_GET['st']:'';
+    $days = in_array((int)($_GET['days']??0),[7,30],true)?(int)$_GET['days']:0;
+    $minTs = $days > 0 ? time() - $days * 86400 : 0;
+    $back = 'index.php?p=leads' . ($fst ? "&st=$fst" : '') . ($days ? "&days=$days" : '');
+
+    $pending=0;foreach($leads as $l)if(in_array(lead_status($l['id'],$map),['new','called'],true))$pending++;
+    echo '<h1>Заявки<small>всего: ' . count($leads) . ' · ожидают обработки: <span id="klioPendingCount">'.$pending.'</span></small></h1>';
+    echo '<div class="filters">';
+    echo '<a class="chip' . ($fst === '' ? ' on' : '') . '" href="index.php?p=leads">Все</a>';
+    foreach ($STATUSES as $k => $v) echo '<a class="chip' . ($fst === $k ? ' on' : '') . '" href="index.php?p=leads&st=' . $k . '">' . e($v) . '</a>';
+    echo '<span style="flex:1"></span>',
+         '<a class="chip' . ($days === 7 ? ' on' : '') . '" href="index.php?p=leads&days=7">7 дней</a>',
+         '<a class="chip' . ($days === 30 ? ' on' : '') . '" href="index.php?p=leads&days=30">30 дней</a>',
+         '<a class="btn gold sm" href="index.php?p=leads&export=csv">CSV</a>',
+         '</div>';
+
+    $shown = 0;
+    foreach ($leads as $l) {
+        $st = lead_status($l['id'] ?? '', $map);
+        if ($fst && $st !== $fst) continue;
+        if ($minTs && (int)($l['ts'] ?? 0) < $minTs) continue;
+        $shown++;
+        $det = [];
+        foreach (($l['fields'] ?? []) as $k => $v) {
+            if ($k === 'Имя' || $k === 'Телефон') continue;
+            $det[] = e($k) . ': ' . e($v);
+        }
+        $lid=$l['id'];$p=$map[$lid]??[];$linked=$byLead[$lid]??null;
+        $state=$p['booking_state']??null;
+        $label=$linked?(['confirmed'=>'Подтверждена','completed'=>'Услуга оказана','canceled'=>'Запись отменена','noshow'=>'Клиент не пришёл','deleted'=>'Запись удалена'][$state]??$STATUSES[$st]):($st==='done'?'Обработана без записи':$STATUSES[$st]);
+        echo '<div class="lead" data-lead-id="'.e($lid).'" data-lead-status="'.e($st).'"><div class="top">',
+             '<span><span class="nm">' . e($l['name'] ?? 'Без имени') . '</span> · <a class="ph" href="tel:+' . e($l['phone'] ?? '') . '">+' . e($l['phone'] ?? '') . '</a></span>',
+             '<span class="badge b-' . e($st) . '">' . e($label) . '</span></div>',
+             '<div class="dt">' . e($l['date'] ?? '') . ' · ' . e($l['type'] ?? 'заявка') . ' · ' . e($l['page'] === 'app' ? 'приложение' : 'сайт') . '</div>';
+        if ($det) echo '<div class="det">' . implode('<br>', $det) . '</div>';
+        if (!empty($l['utm'])) {
+            $u = [];
+            foreach ($l['utm'] as $k => $v) $u[] = e($k) . '=' . e($v);
+            echo '<div class="utm">источник: ' . implode(' · ', $u) . '</div>';
+        }
+        if($linked){
+            if(empty($linked['deleted'])){
+                echo '<div class="det" data-booking-id="'.e($linked['id']).'"><b>Назначено: '.e($linked['date']??'').' · '.e($linked['start']??'').'–'.e($linked['end']??'').'</b><br>'.e($linked['spec']??'').' · '.e($linked['service']??'').'</div>';
+                echo '<div class="stbar"><a class="btn gold" href="index.php?p=salon&amp;open='.rawurlencode($linked['id']).'">Открыть запись</a>';
+            }else echo '<div class="stbar"><a class="btn ghost" href="index.php?p=salon&amp;open='.rawurlencode($linked['id']).'">История записи</a>';
+        }else{
+            echo '<div class="stbar">';
+            if(in_array($st,['new','called'],true))echo '<a class="btn gold" data-confirm-lead href="index.php?p=salon&amp;open='.rawurlencode('confirm:'.$lid).'">В расписание</a>';
+        }
+        foreach ($STATUSES as $k => $v) {
+            if ($k === $st || $k==='booked' || $linked) continue;
+            if($k==='done')$v='Обработана без записи';
+            echo '<form method="post" style="display:inline">'; csrf_field();
+            echo '<input type="hidden" name="action" value="lead_status"><input type="hidden" name="id" value="' . e($l['id'] ?? '') . '"><input type="hidden" name="st" value="' . $k . '"><input type="hidden" name="back" value="' . e($back) . '">',
+                 '<button class="btn ghost">' . e($v) . '</button></form>';
+        }
+        echo '<form method="post" style="display:inline" onsubmit="return confirm(\'Удалить заявку из списка? История сохранится.\')">'; csrf_field();
+        echo '<input type="hidden" name="action" value="lead_delete"><input type="hidden" name="id" value="' . e($l['id'] ?? '') . '"><input type="hidden" name="back" value="' . e($back) . '">',
+             '<button class="btn" style="background:#c9c0ae;color:#5c5545">✕</button></form>',
+             '</div></div>';
+    }
+    if (!$shown) echo '<div class="panel"><p style="color:var(--mut)">По этому фильтру заявок нет.</p></div>';
+
+}
+
+
+}
+
+/* Lightweight authenticated refresh. Never consume flash messages or emit tokens. */
+if(isset($_GET['live'])){
+    header('Content-Type: application/json; charset=utf-8');
+    if(($_SERVER['REQUEST_METHOD']??'')!=='GET'){http_response_code(405);echo '{"ok":false}';exit;}
+    if(!is_auth()){http_response_code(401);echo '{"ok":false,"reason":"session_expired"}';exit;}
+    $kind=$_GET['live'];
+    if(!is_string($kind)||!in_array($kind,['dashboard','leads'],true)){http_response_code(400);echo '{"ok":false}';exit;}
+    $level=ob_get_level();
+    try{
+        ob_start();panel_live_render($kind);$html=ob_get_clean();
+        $revision=hash('sha256',$html);
+        $out=['ok'=>true,'revision'=>$revision];
+        if(($_GET['rev']??'')!==$revision)$out['html']=$html;
+        echo json_encode($out,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+    }catch(Throwable $e){while(ob_get_level()>$level)ob_end_clean();http_response_code(503);echo '{"ok":false,"reason":"storage_unavailable"}';}
+    exit;
+}
+
 /* ---------- вьюха ---------- */
 $page = $_GET['p'] ?? 'dashboard';
 $flash = $_SESSION['flash'] ?? null; unset($_SESSION['flash']);
@@ -655,102 +789,12 @@ echo '<div class="out"><form method="post">';csrf_field();echo '<input type="hid
      '</aside><main class="main">';
 if ($flash) echo '<div class="flash ' . ($flash[1] ? 'ok' : 'err') . '">' . e($flash[0]) . '</div>';
 
-/* ================= ГЛАВНАЯ ================= */
-if ($page === 'dashboard') {
-    $leads = load_leads();
-    $map = klio_lead_statuses($DATA_DIR);
-    $today = date('d.m.Y');
-    $weekAgo = time() - 7 * 86400;
-    $cntToday = 0; $cntWeek = 0; $cntNew = 0; $cntWork = 0;
-    foreach ($leads as $l) {
-        $ts = (int)($l['ts'] ?? 0);
-        $st = lead_status($l['id'] ?? '', $map);
-        if (strpos((string)($l['date'] ?? ''), $today) === 0) $cntToday++;
-        if ($ts >= $weekAgo) $cntWeek++;
-        if ($st === 'new') $cntNew++;
-        if ($st === 'called' || $st === 'booked') $cntWork++;
-    }
-    $rating = jread($F_RATING, ['rating'=>'—','count'=>0]);
-    echo '<h1>Главная<small>сводка по заявкам и рейтингу</small></h1>',
-         '<div class="cards">',
-         '<div class="stat"><b>' . $cntToday . '</b><span>заявок сегодня</span></div>',
-         '<div class="stat"><b>' . $cntWeek . '</b><span>за последние 7 дней</span></div>',
-         '<div class="stat"><b>' . $cntNew . '</b><span>новых (ждут звонка)</span></div>',
-         '<div class="stat"><b>' . e($rating['rating']) . ' · ' . (int)$rating['count'] . '</b><span>рейтинг на Яндекс.Картах</span></div>',
-         '</div>';
-    echo '<div class="panel"><h2>Последние заявки</h2>';
-    if (!$leads) echo '<p style="color:var(--mut)">Заявок пока нет. Как только клиент оставит заявку на сайте или в приложении — она появится здесь.</p>';
-    foreach (array_slice($leads, 0, 5) as $l) {
-        $st = lead_status($l['id'] ?? '', $map);
-        echo '<div style="display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);flex-wrap:wrap">',
-             '<span><b>' . e($l['name'] ?? '') . '</b> · <span style="color:var(--red);font-weight:700">' . e($l['phone'] ?? '') . '</span><br>',
-             '<small style="color:var(--mut)">' . e($l['date'] ?? '') . ' · ' . e($l['type'] ?? '') . '</small></span>',
-             '<span class="badge b-' . e($st) . '">' . e($STATUSES[$st]) . '</span></div>';
-    }
-    if ($leads) echo '<div style="margin-top:14px"><a class="btn ghost sm" href="index.php?p=leads">Все заявки →</a></div>';
-    echo '</div>',
-         '<div class="panel"><h2>Быстрые действия</h2>',
-         '<a class="btn sm" href="index.php?p=content" style="margin-right:8px">Обновить рейтинг / цены</a>',
-         '<a class="btn gold sm" href="index.php?p=leads&export=csv">Скачать заявки (CSV)</a></div>';
+/* Dashboard and leads share one authenticated fragment renderer. */
+if ($page==='dashboard'||$page==='leads'){
+    echo '<div id="klioPanelLive" data-kind="'.e($page).'">';
+    panel_live_render($page);
+    echo '</div><div id="klioPanelLiveStatus" role="status" aria-live="polite" style="font-size:12px;color:var(--mut);padding:8px 0"></div><script defer src="/admin/lead-live.js?v=18.5"></script>';
 }
-
-/* ================= ЗАЯВКИ ================= */
-if ($page === 'leads') {
-    echo '<div id="klioPanelLeads">';
-    $leads = load_leads();
-    $map = klio_lead_statuses($DATA_DIR);
-    $fst = $_GET['st'] ?? '';
-    $days = (int)($_GET['days'] ?? 0);
-    $minTs = $days > 0 ? time() - $days * 86400 : 0;
-    $back = 'index.php?p=leads' . ($fst ? "&st=$fst" : '') . ($days ? "&days=$days" : '');
-
-    echo '<h1>Заявки<small>всего: ' . count($leads) . '</small></h1>';
-    echo '<div class="filters">';
-    echo '<a class="chip' . ($fst === '' ? ' on' : '') . '" href="index.php?p=leads">Все</a>';
-    foreach ($STATUSES as $k => $v) echo '<a class="chip' . ($fst === $k ? ' on' : '') . '" href="index.php?p=leads&st=' . $k . '">' . e($v) . '</a>';
-    echo '<span style="flex:1"></span>',
-         '<a class="chip' . ($days === 7 ? ' on' : '') . '" href="index.php?p=leads&days=7">7 дней</a>',
-         '<a class="chip' . ($days === 30 ? ' on' : '') . '" href="index.php?p=leads&days=30">30 дней</a>',
-         '<a class="btn gold sm" href="index.php?p=leads&export=csv">CSV</a>',
-         '</div>';
-
-    $shown = 0;
-    foreach ($leads as $l) {
-        $st = lead_status($l['id'] ?? '', $map);
-        if ($fst && $st !== $fst) continue;
-        if ($minTs && (int)($l['ts'] ?? 0) < $minTs) continue;
-        $shown++;
-        $det = [];
-        foreach (($l['fields'] ?? []) as $k => $v) {
-            if ($k === 'Имя' || $k === 'Телефон') continue;
-            $det[] = e($k) . ': ' . e($v);
-        }
-        echo '<div class="lead"><div class="top">',
-             '<span><span class="nm">' . e($l['name'] ?? 'Без имени') . '</span> · <a class="ph" href="tel:+' . e($l['phone'] ?? '') . '">+' . e($l['phone'] ?? '') . '</a></span>',
-             '<span class="badge b-' . e($st) . '">' . e($STATUSES[$st]) . '</span></div>',
-             '<div class="dt">' . e($l['date'] ?? '') . ' · ' . e($l['type'] ?? 'заявка') . ' · ' . e($l['page'] === 'app' ? 'приложение' : 'сайт') . '</div>';
-        if ($det) echo '<div class="det">' . implode('<br>', $det) . '</div>';
-        if (!empty($l['utm'])) {
-            $u = [];
-            foreach ($l['utm'] as $k => $v) $u[] = e($k) . '=' . e($v);
-            echo '<div class="utm">источник: ' . implode(' · ', $u) . '</div>';
-        }
-        echo '<div class="stbar">';
-        foreach ($STATUSES as $k => $v) {
-            if ($k === $st) continue;
-            echo '<form method="post" style="display:inline">'; csrf_field();
-            echo '<input type="hidden" name="action" value="lead_status"><input type="hidden" name="id" value="' . e($l['id'] ?? '') . '"><input type="hidden" name="st" value="' . $k . '"><input type="hidden" name="back" value="' . e($back) . '">',
-                 '<button class="btn ghost">' . e($v) . '</button></form>';
-        }
-        echo '<form method="post" style="display:inline" onsubmit="return confirm(\'Удалить заявку из списка? История сохранится.\')">'; csrf_field();
-        echo '<input type="hidden" name="action" value="lead_delete"><input type="hidden" name="id" value="' . e($l['id'] ?? '') . '"><input type="hidden" name="back" value="' . e($back) . '">',
-             '<button class="btn" style="background:#c9c0ae;color:#5c5545">✕</button></form>',
-             '</div></div>';
-    }
-    if (!$shown) echo '<div class="panel"><p style="color:var(--mut)">По этому фильтру заявок нет.</p></div>';
-    echo '</div><script defer src="/admin/lead-live.js?v=18.2"></script>';
-}
-
 /* ================= РЕЙТИНГ И ЦЕНЫ ================= */
 if ($page === 'content') {
     $rating = jread($F_RATING, ['rating'=>'5,0','count'=>0]);
@@ -924,7 +968,7 @@ if ($page === 'salon' || $page === 'specialists') {
          '<link rel="stylesheet" href="/manage/finance.css?v=1">',
          '<link rel="stylesheet" href="/app/profile.css"><script src="/app/photo.js"></script>',
          '<script src="/manage/finance.js?v=2"></script>',
-         '<script src="/manage/manage.js?v=access-1"></script>',
+         '<script src="/manage/manage.js?v=18.5-panel"></script>',
          '<link rel="stylesheet" href="/comms/comms.css?v=2">',
          '<script defer src="/comms/comms.js?v=2"></script>';
 }

@@ -77,6 +77,14 @@ ka_create($o,['login'=>'other-fixture','password'=>getenv('FIX_OTHER'),'name'=>'
         assert lead["status"]=="accepted"; lid=lead["id"]
         assert lid in lead_ids(owner) and lid in lead_ids(admin) and lid not in lead_ids(emp) and lid not in lead_ids(other)
         assert lid in panel("/admin/index.php?p=leads")
+        livepath="/admin/index.php?p=leads&live=leads&st=new"
+        request(livepath,expect=401)
+        fragment=request(livepath,opener=browser)
+        assert fragment["ok"] and lid in fragment["html"] and "data-confirm-lead" in fragment["html"]
+        assert "klioManage" not in fragment["html"] and "<html" not in fragment["html"]
+        unchanged=request(livepath+"&rev="+fragment["revision"],opener=browser)
+        assert unchanged["revision"]==fragment["revision"] and "html" not in unchanged
+        print("PASS authenticated filtered panel fragment, revision check and no token/full-page leakage",flush=True)
         assert not manage("employee_history",emp)["rows"]
         assert not manage("employee_notifications",emp)["rows"]
         print("PASS pending website lead visible to management only; no employee history or notifications",flush=True)
@@ -184,6 +192,10 @@ ka_create($o,['login'=>'other-fixture','password'=>getenv('FIX_OTHER'),'name'=>'
         confirmed=manage("save",admin,dict(nolead,source_lead=first,start="17:00",end="18:30"))["item"]
         assert confirmed["source_lead"]==first and confirmed["client"]=="Клиент 0"
         assert first not in lead_ids(owner) and first in lead_ids(owner,True)
+        pending=request("/admin/index.php?p=leads&live=leads&st=new",opener=browser)["html"]
+        processed=request("/admin/index.php?p=leads&live=leads&st=booked",opener=browser)["html"]
+        assert first not in pending and first in processed and "17:00–18:30" in processed and "Открыть запись" in processed
+        print("PASS panel fragment updates confirmed status and exact interval while keeping filters",flush=True)
         assert ids-{first}<=set(lead_ids(owner)) and ids-{first}<=set(lead_ids(admin))
         assert confirmed["id"] in {x["id"] for x in manage("state",emp)["items"]}
         assert confirmed["id"] not in {x["id"] for x in manage("state",other)["items"]}

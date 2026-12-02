@@ -1,8 +1,8 @@
-import hashlib,json,os,pathlib,shutil,socket,sqlite3,subprocess,tempfile,time,urllib.error,urllib.request,concurrent.futures
+import datetime,hashlib,json,os,pathlib,shutil,socket,sqlite3,subprocess,tempfile,time,urllib.error,urllib.request,concurrent.futures
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory(prefix='klio-booking-contract-') as tmp:
     site=pathlib.Path(tmp)/'public_html';api=site/'api';api.mkdir(parents=True)
-    for f in ['lead.php','lead-contract.php','client-lead-identity.php','master-catalog.php','event-log.php','fcm-push.php','access.php','push-routing.php']:
+    for f in ['lead.php','lead-contract.php','booking-availability.php','client-lead-identity.php','master-catalog.php','event-log.php','fcm-push.php','access.php','push-routing.php']:
         shutil.copy(ROOT/'api'/f,api/f)
     data=api/'data';data.mkdir()
     (api/'content.json').write_text(json.dumps({'prices':[{'cat':'Маникюр','rows':[['Маникюр тест','1000']]}]},ensure_ascii=False))
@@ -13,6 +13,7 @@ with tempfile.TemporaryDirectory(prefix='klio-booking-contract-') as tmp:
         db.executescript('CREATE TABLE clients(id TEXT PRIMARY KEY,phone TEXT UNIQUE,name TEXT,consent_at INTEGER,password_hash TEXT);CREATE TABLE sessions(token_hash TEXT PRIMARY KEY,client_id TEXT,expires INTEGER);')
         db.executemany('INSERT INTO clients VALUES(?,?,?,?,?)',[(aid,'79000000001','Клиент А',1,'fixture'),(bid,'79000000002','Клиент Б',1,'fixture')])
         db.executemany('INSERT INTO sessions VALUES(?,?,?)',[(hashlib.sha256(t.encode()).hexdigest(),c,int(time.time())+3600) for t,c in [(tok,aid),(other,bid)]])
+    test_date=(datetime.date.today()+datetime.timedelta(days=7)).isoformat()
     log=data/'leads.jsonl';old={'id':'old','ts':1,'name':'Старый клиент','phone':'79000000009'}
     log.write_text(json.dumps(old)+'\n')
     with socket.socket() as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]
@@ -23,10 +24,10 @@ with tempfile.TemporaryDirectory(prefix='klio-booking-contract-') as tmp:
             try:
                 with socket.create_connection(('127.0.0.1',port),timeout=.2):break
             except OSError:time.sleep(.1)
-        fields={'Имя':'Тест','Телефон':'+79000000001','Мастер':'Тест мастер','ID мастера':'master-1','Направление':'Маникюр','Услуга':'Маникюр тест','Желаемая дата':'2027-01-03','Желаемое время':'14:00'}
+        fields={'Имя':'Тест','Телефон':'+79000000001','Мастер':'Тест мастер','ID мастера':'master-1','Направление':'Маникюр','Услуга':'Маникюр тест','Желаемая дата':test_date,'Желаемое время':'14:00'}
         def legacy(page,**extra):return {'type':'Запись','fields':fields|extra,'page':page}
         def v1(key,source='site',**extra):
-            return {'schema_version':1,'source':source,'request_id':key,'booking':{'name':'Тест','phone':'+79000000001','master_name':'Тест мастер','master_id':'master-1','direction':'Маникюр','service':'Маникюр тест','date':'2027-01-03','time':'14:00'}|extra}
+            return {'schema_version':1,'source':source,'request_id':key,'booking':{'name':'Тест','phone':'+79000000001','master_name':'Тест мастер','master_id':'master-1','direction':'Маникюр','service':'Маникюр тест','date':test_date,'time':'14:00'}|extra}
         def post(payload,status=200,cookie=tok):
             h={'Content-Type':'application/json','Origin':origin,'Sec-Fetch-Site':'same-origin'}
             if cookie:h['Cookie']='klio_client_session='+cookie
@@ -45,7 +46,7 @@ with tempfile.TemporaryDirectory(prefix='klio-booking-contract-') as tmp:
         assert rows()[-1]['client_id']==aid and rows()[-1]['source']=='site'
         assert rows()[-1]['booking']['master_id']=='master-1'
         assert rows()[-1]['booking']['requested_time']=='14:00'
-        assert rows()[-1]['fields']['Желаемая дата']=='2027-01-03'
+        assert rows()[-1]['fields']['Желаемая дата']==test_date
         again=post(legacy('#page-zapis'));assert again['id']==a['id'] and again['replayed']
         assert len(rows())==2 and len(events())==1
         age();b=post(legacy('app'),cookie=other)

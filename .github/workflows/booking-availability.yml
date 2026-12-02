@@ -1,0 +1,26 @@
+name: CLIO step 3 availability and booking collision
+on:
+  push:
+    branches: [feature/v18-step3-availability]
+permissions:
+  contents: read
+jobs:
+  availability:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: PHP runtime
+        run: |
+          if ! php -r 'exit(extension_loaded("pdo_sqlite") && extension_loaded("mbstring") ? 0 : 1);'; then
+            sudo apt-get update
+            sudo apt-get install -y php-cli php-sqlite3 php-mbstring
+          fi
+      - name: PHP syntax
+        run: |
+          for f in api/booking-availability.php api/availability.php api/manage.php api/employee-live.php api/lead-contract.php api/lead.php; do php -l "$f" || exit 1; done
+      - name: Step 1 regression
+        run: python3 tests/lead-client-identity.py
+      - name: Step 2 regression
+        run: python3 tests/lead-booking-contract.py
+      - name: Cross-channel and step 3 actual HTTP concurrent calendar tests
+        run: python3 tests/cross-channel.py

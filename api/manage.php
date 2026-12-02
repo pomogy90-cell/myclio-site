@@ -33,6 +33,7 @@ function out($arr, $code = 200){ http_response_code($code); echo json_encode($ar
 function jread($f, $def){ if (!file_exists($f)) return $def; $j = json_decode((string)file_get_contents($f), true); return is_array($j) ? $j : $def; }
 function jwrite($f, $d){ file_put_contents($f, json_encode($d, JSON_UNESCAPED_UNICODE), LOCK_EX); }
 require_once __DIR__.'/master-catalog.php';
+require_once __DIR__.'/booking-availability.php';
 require_once __DIR__.'/lead-status.php';
 require_once __DIR__.'/event-log.php';
 
@@ -82,7 +83,7 @@ function book_snap($it){
 }
 
 /* ----- блокировка-хранилище записей ----- */
-function book_load(){ global $F_BOOK; $b = jread($F_BOOK, []); if (!isset($b['version'])) $b = ['version'=>0,'seq'=>0,'items'=>[]]; return $b; }
+function book_load(){ global $DATA; try{return klio_av_book($DATA);}catch(Throwable $e){out(['ok'=>false,'err'=>'Хранилище записей недоступно.','reason'=>'calendar_unavailable'],503);} }
 function book_save($b){
     global $F_BOOK;
     $tmp=tempnam(dirname($F_BOOK),'booking-');
@@ -294,6 +295,10 @@ if ($action === 'meta') {
 }
 
 if ($action === 'save_meta') {
+    if($method!=='POST')out(['ok'=>false],405);
+    try{$metaLock=klio_av_lock($DATA,LOCK_EX);}
+    catch(Throwable $e){out(['ok'=>false,'err'=>'Хранилище занято.'],503);}
+    register_shutdown_function(function()use($metaLock){klio_av_unlock($metaLock);});
     $m = jread($F_META, ['specialists'=>['Анна','Ольга','Мария','Елена'], 'v'=>1]);
     if (isset($body['master_profiles'])) {
         if (!is_array($body['master_profiles']) || count($body['master_profiles'])>300) out(['ok'=>false,'err'=>'Неверный список специалистов.'],400);
@@ -308,10 +313,16 @@ if ($action === 'save_meta') {
             if ($id==='') { $prior=klio_find_master($old,$name); $id=$prior['id'] ?? bin2hex(random_bytes(16)); }
             if (in_array($id,$ids,true)) out(['ok'=>false,'err'=>'Повтор специалиста.'],400);
             $enabled=!empty($row['active']); $services=[];
+            $legacy=klio_find_master($old,'',$id);
             foreach (($row['services'] ?? []) as $s) {
                 if (!is_array($s)) continue;
                 foreach ($catalog as $c) if (($s['dir'] ?? '')===$c['dir'] && ($s['name'] ?? '')===$c['name']) {
-                    $v=['dir'=>$c['dir'],'name'=>$c['name']]; if (!in_array($v,$services,true)) $services[]=$v; break;
+                    $v=['dir'=>$c['dir'],'name'=>$c['name']];
+                    $duration=array_key_exists('duration_minutes',$s)?$s['duration_minutes']:klio_av_duration($legacy??[],$c['dir'],$c['name']);
+                    if($duration!==null&&(!is_int($duration)||$duration<1||$duration>660))out(['ok'=>false,'err'=>'Длительность услуги должна быть от 1 до 660 минут.'],422);
+                    if($duration!==null)$v['duration_minutes']=$duration;
+                    $duplicate=false;foreach($services as $priorService)if($priorService['dir']===$v['dir']&&$priorService['name']===$v['name'])$duplicate=true;
+                    if(!$duplicate)$services[]=$v;break;
                 }
             }
             $legacy=klio_find_master($old,'',$id); $unassigned=$legacy && empty($legacy['configured']) && !$services;
@@ -329,7 +340,11 @@ if ($action === 'save_meta') {
         $m['specialists']=$out_l;
     }
     $m['v']=(int)($m['v'] ?? 0)+1;
-    if (file_put_contents($F_META,json_encode($m,JSON_UNESCAPED_UNICODE),LOCK_EX)===false) out(['ok'=>false,'err'=>'Не удалось сохранить список.'],500);
+    $tmp=tempnam($DATA,'meta-');$raw=json_encode($m,JSON_UNESCAPED_UNICODE);
+    if($tmp===false||$raw===false||file_put_contents($tmp,$raw)!==strlen($raw)||!chmod($tmp,0600)||!rename($tmp,$F_META)){
+        if(is_string($tmp))@unlink($tmp);
+        out(['ok'=>false,'err'=>'Не удалось сохранить список.'],503);
+    }
     out(['ok'=>true,'meta'=>$m]);
 }
 
@@ -468,10 +483,10 @@ if ($action === 'save') {
 
     /* валидация полей */
     $date = (string)($body['date'] ?? '');
-    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) out(['ok'=>false,'err'=>'Неверная дата.'], 400);
+    if (!klio_av_date($date)) out(['ok'=>false,'err'=>'Неверная дата.'], 400);
     $start = (string)($body['start'] ?? '');
     $end   = (string)($body['end'] ?? '');
-    if (!preg_match('/^\d{2}:\d{2}$/', $start) || !preg_match('/^\d{2}:\d{2}$/', $end)) out(['ok'=>false,'err'=>'Неверное время.'], 400);
+    if (!klio_av_time($start) || !klio_av_time($end)) out(['ok'=>false,'err'=>'Неверное время.'], 400);
     if (strtotime("$date $end") <= strtotime("$date $start")) out(['ok'=>false,'err'=>'Время окончания должно быть позже начала.'], 400);
     $client = mb_substr(trim((string)($body['client'] ?? '')), 0, 80);
     $phone  = mb_substr(trim((string)($body['phone'] ?? '')), 0, 30);
@@ -510,6 +525,21 @@ if ($action === 'save') {
     $reward = $body['reward'] ?? null;
     $reward = ($reward === '' || $reward === null) ? null : max(0, (int)$reward);
     $state  = in_array(($body['state'] ?? ''), ['canceled','noshow'], true) ? (string)$body['state'] : '';
+    if(!$isNew&&(!$prev||!empty($prev['deleted'])))out(['ok'=>false,'err'=>'Запись не найдена.'],404);
+    // Check only occupancy mutations. Legacy conflicts do not prevent a
+    // historical payment/comment edit, cancellation, or deletion.
+    $slotId=$assignmentChanged?$specId:($prev['spec_id']??$specId);
+    $occupancyChanged=$isNew||$assignmentChanged||($prev&&(
+        ($prev['date']??'')!==$date||($prev['start']??'')!==$start||($prev['end']??'')!==$end||
+        in_array($prev['state']??'',['canceled','noshow'],true)));
+    if($state===''&&$occupancyChanged){
+        try{$check=klio_av_interval($DATA,$b,$slotId,$spec,$date,$start,$end,$id);}
+        catch(Throwable $e){out(['ok'=>false,'err'=>'График недоступен.','reason'=>'calendar_unavailable'],503);}
+        if($check['available']!==true){
+            $busy=$check['reason']==='slot_busy';
+            out(['ok'=>false,'err'=>$busy?'Это время уже занято.':'Время вне рабочих часов или смены.','reason'=>$check['reason']],$busy?409:422);
+        }
+    }
 
     $b['version']++;
     $ver = $b['version'];

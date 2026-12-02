@@ -50,12 +50,7 @@ function emp_validate_save($b,$me,$book){
     if(($b['reward']??0)>($b['amount']??0)||(!empty($b['done'])&&($b['amount']??0)>0&&$b['reward']===null))out(['ok'=>false,'err'=>'Проверьте вознаграждение.'],422);
     if(($old['amount']??0)>0&&($b['amount']!==$old['amount']||($b['pay']??null)!==($old['pay']??null)||$b['reward']!==($old['reward']??null)))out(['ok'=>false,'err'=>'Изменение проведённой оплаты согласуйте с владельцем.'],409);
     if($b['state']==='canceled'&&(($old['amount']??0)>0||($b['amount']??0)>0))out(['ok'=>false,'err'=>'Отмену оплаченной записи согласуйте с владельцем.'],409);
-    if($b['state']===''){
-        $shifts=emp_shifts($me);$min='10:00';$max='21:00';
-        if($shifts){$shift=null;foreach($shifts as $s)if($s['date']===$date&&!empty($s['working']))$shift=$s;if(!$shift)out(['ok'=>false,'err'=>'На этот день смена не назначена.'],422);$min=$shift['start'];$max=$shift['end'];}
-        if($start<$min||$end>$max)out(['ok'=>false,'err'=>'Время вне рабочих часов.'],422);
-        foreach($book['items'] as $it)if(emp_own($it,$me)&&$it['id']!==$id&&$it['date']===$date&&empty($it['state'])&&$it['start']<$end&&$it['end']>$start)out(['ok'=>false,'err'=>'Это время уже занято.'],409);
-    }
+    // Calendar and shift checks are shared by all roles in manage.php under the write lock.
     if(($b['amount']??0)===0)$b['pay']=null;
     return $b;
 }

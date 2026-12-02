@@ -1,5 +1,5 @@
 """Isolated localhost integration tests. No production credentials, endpoints or data."""
-import datetime, http.cookiejar, json, os, pathlib, re, secrets, shutil, socket, subprocess, tempfile, time
+import concurrent.futures, signal, datetime, http.cookiejar, json, os, pathlib, re, secrets, shutil, socket, subprocess, tempfile, time
 import urllib.request, urllib.error, urllib.parse
 root=pathlib.Path(__file__).resolve().parents[1]
 passwords={x:secrets.token_urlsafe(24) for x in ("owner","admin","employee","other")}
@@ -22,7 +22,7 @@ ka_create($o,['login'=>'other-fixture','password'=>getenv('FIX_OTHER'),'name'=>'
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0)); port=sock.getsockname()[1]
     origin=f"http://127.0.0.1:{port}"
-    server=subprocess.Popen(["php","-S",f"127.0.0.1:{port}","-t",str(site)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    server=subprocess.Popen(["php","-S",f"127.0.0.1:{port}","-t",str(site)],env=os.environ|{"PHP_CLI_SERVER_WORKERS":"4","KLIO_STAGING_PUSH_ENABLED":"0"},start_new_session=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     def request(path,payload=None,token=None,expect=200,opener=None,form=False,parse=True):
         headers={}
         if token: headers["X-Token"]=token
@@ -106,6 +106,76 @@ ka_create($o,['login'=>'other-fixture','password'=>getenv('FIX_OTHER'),'name'=>'
         assert manage("state",owner)["cash"]["balance"]==600
         assert manage("employee_payments",emp)["totals"]["reward"]==400
         print("PASS employee booking, idempotency, role isolation, cash and noncash sync",flush=True)
+        # Step 3: real HTTP routes, two staff accounts, isolated data, concurrent workers.
+        def availability(mid=profiles[0]["id"],day=date,start="10:30"):
+            q=urllib.parse.urlencode({"master_id":mid,"direction":direction,"service":service,"date":day,"time":start})
+            return request("/api/availability.php?"+q)
+        assert availability()["available"] is None
+        assert availability(start="11:00")["reason"]=="slot_busy"
+        m=manage("meta",owner)["meta"]
+        for p in m["master_profiles"]:p["services"][0]["duration_minutes"]=60
+        manage("save_meta",owner,{"master_profiles":m["master_profiles"],"meta_v":m["v"]})
+        m=manage("meta",owner)["meta"]
+        for p in m["master_profiles"]:p["services"][0].pop("duration_minutes")
+        manage("save_meta",owner,{"master_profiles":m["master_profiles"],"meta_v":m["v"]})
+        assert availability()["reason"]=="slot_busy" and availability()["duration_minutes"]==60
+        assert availability(start="12:00")["available"] is True
+        assert availability(start="20:30")["reason"]=="outside_shift"
+        assert not availability(start="12:00")["reserved"]
+        assert set(availability(start="12:00"))<={"ok","available","reason","schedule_basis","duration_minutes","end","reserved"}
+        print("PASS public availability uses server duration, detects partial overlap, allows adjacent slots, preserves duration and exposes no client data",flush=True)
+        nolead=dict(booking,source_lead="")
+        for t in [owner,admin,emp]:
+            manage("save",t,dict(nolead,start="10:30",end="11:30"),expect=409)
+        assert manage("save",owner,dict(nolead,start="12:00",end="12:30"))["ok"]
+        day=(datetime.date.today()+datetime.timedelta(days=2)).isoformat()
+        (data/"employee-shifts.json").write_text(json.dumps({profiles[0]["id"]:[{"date":date,"working":True,"start":"10:00","end":"21:00"},{"date":day,"working":False}]}))
+        assert availability(day=day)["reason"]=="outside_shift"
+        for t in [owner,admin,emp]:manage("save",t,dict(nolead,date=day,start="14:00",end="15:00"),expect=422)
+        assert manage("save",owner,dict(nolead,date=day,spec=profiles[1]["name"],start="14:00",end="15:00"))["ok"]
+        manage("save",owner,dict(nolead,date="2027-02-30"),expect=400)
+        print("PASS owner, administrator and employee share overlap and shift rules; independent masters and invalid date",flush=True)
+        before=(data/"bookings.json").read_bytes()
+        race=dict(nolead,start="15:00",end="16:00")
+        def race_save(t):
+            h={"X-Token":t,"Content-Type":"application/json"}
+            req=urllib.request.Request(origin+"/api/manage.php",data=json.dumps(dict(race,action="save")).encode(),headers=h)
+            try:
+                with urllib.request.urlopen(req,timeout=10) as res:return res.status,json.loads(res.read())
+            except urllib.error.HTTPError as e:return e.code,json.loads(e.read())
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            result=list(pool.map(race_save,[owner,admin,emp,owner,admin,emp,owner,admin]))
+        assert [s for s,_ in result].count(200)==1 and [s for s,_ in result].count(409)==7,result
+        winner=next(x["item"] for s,x in result if s==200)
+        assert len([x for x in manage("state",owner)["items"] if x.get("start")=="15:00" and x.get("date")==date])==1
+        manage("save",owner,dict(race,id=winner["id"],state="canceled"))
+        replacement=manage("save",admin,race)["item"]
+        manage("save",owner,dict(race,id=winner["id"]),expect=409)
+        manage("save",owner,dict(race,id=replacement["id"],comment="Комментарий"))
+        manage("delete",owner,{"id":replacement["id"]})
+        assert availability(start="15:00")["available"] is True
+        assert manage("save",emp,race)["ok"]
+        print("PASS eight simultaneous confirmed saves: one success; cancellation/delete release; reopening rechecks; unchanged edits remain possible",flush=True)
+        # New public requests at occupied times must fail, not append.
+        leadfile=data/"leads.jsonl"
+        oldrows=[json.loads(l) for l in leadfile.read_text().splitlines()]
+        for row in oldrows:row["ts"]=1
+        leadfile.write_text("".join(json.dumps(row)+"\n" for row in oldrows))
+        oldbytes=leadfile.read_bytes()
+        request("/api/lead.php",{"type":"Запись","page":"app","fields":{"Имя":"Тестовый клиент 2","Телефон":"70000000002","Мастер":profiles[0]["name"],"ID мастера":profiles[0]["id"],"Направление":direction,"Услуга":service,"Желаемая дата":date,"Желаемое время":"15:30"}},expect=409)
+        assert leadfile.read_bytes()==oldbytes
+        lead2=request("/api/lead.php",{"type":"Запись","page":"app","fields":{"Имя":"Тестовый клиент 2","Телефон":"70000000002","Мастер":profiles[0]["name"],"ID мастера":profiles[0]["id"],"Направление":direction,"Услуга":service,"Желаемая дата":date,"Желаемое время":"17:00"}})
+        assert lead2["booking_state"]=="pending_confirmation"
+        assert availability(start="17:00")["available"] is True
+        print("PASS public intake rejects occupied intervals; pending request does not falsely reserve or confirm time",flush=True)
+        bookfile=data/"bookings.json";saved=bookfile.read_bytes()
+        bookfile.write_text("{invalid")
+        manage("save",owner,dict(nolead,start="18:00",end="19:00"),expect=503)
+        q=urllib.parse.urlencode({"master_id":profiles[0]["id"],"direction":direction,"service":service,"date":date,"time":"18:00"})
+        request("/api/availability.php?"+q,expect=503)
+        assert bookfile.read_text()=="{invalid"
+        bookfile.write_bytes(saved)
+        print("PASS corrupted calendar fails closed without overwriting records",flush=True)
         o,a,e,b=[contacts(t) for t in (owner,admin,emp,other)]
         assert {o["me"],a["me"]}=={x["id"] for x in e["contacts"]}
         assert e["me"] in {x["id"] for x in a["contacts"]}
@@ -159,4 +229,4 @@ ka_create($o,['login'=>'other-fixture','password'=>getenv('FIX_OTHER'),'name'=>'
         assert seq==sorted(set(seq))
         print("PASS soft deletion, append-only lead and event history, monotonic sequence",flush=True)
     finally:
-        server.terminate();server.wait(timeout=5)
+        os.killpg(server.pid,signal.SIGTERM);server.wait(timeout=5)

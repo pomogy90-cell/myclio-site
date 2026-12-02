@@ -59,13 +59,15 @@ function klio_booking_fingerprint($clean,$detail){
     ksort($clean,SORT_STRING);
     return hash('sha256',json_encode([$clean,$detail],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
 }
+require_once __DIR__.'/booking-availability.php';
 function klio_booking_store($dir,$log,$rec){
     // Shared lock with existing staff-side lead updates. Duplicate check and
     // append are one critical section. Never truncate or rewrite lead history.
-    $lock=@fopen($dir.'/employee-leads-write.lock','c+b');
-    if(!$lock)rej(503,'storage_unavailable');
-    $fp=null;$out=null;
+    $calendarLock=null;$lock=null;$fp=null;$out=null;
     try{
+        $calendarLock=klio_av_lock($dir,LOCK_SH);
+        $lock=@fopen($dir.'/employee-leads-write.lock','c+b');
+        if(!$lock)throw new RuntimeException('Lead lock unavailable');
         if(!flock($lock,LOCK_EX))throw new RuntimeException('Lead lock unavailable');
         $now=$rec['ts'];$scope=$rec['request_scope'];$key=$rec['request_id'];$hash=$rec['request_hash'];
         $throttled=false;$replay=null;$conflict=false;
@@ -86,11 +88,16 @@ function klio_booking_store($dir,$log,$rec){
         elseif($replay!==null)$out=['id'=>$replay,'replayed'=>true];
         elseif($throttled)$out=['error'=>'rate_limit','status'=>429];
         else{
-            $raw=json_encode($rec,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)."\n";
-            if(@file_put_contents($log,$raw,FILE_APPEND|LOCK_EX)!==strlen($raw))throw new RuntimeException('Cannot append lead');
-            $out=['id'=>$rec['id'],'replayed'=>false];
+            $checked=klio_av_lead($dir,$rec);
+            if($checked['available']===false)$out=['error'=>$checked['reason'],'status'=>$checked['reason']==='slot_busy'?409:422];
+            else {
+                $rec['availability']=$checked;
+                $raw=json_encode($rec,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)."\n";
+                if(@file_put_contents($log,$raw,FILE_APPEND|LOCK_EX)!==strlen($raw))throw new RuntimeException('Cannot append lead');
+                $out=['id'=>$rec['id'],'replayed'=>false];
+            }
         }
     }catch(Throwable $e){error_log('CLIO booking store unavailable');$out=['error'=>'save_failed','status'=>503];}
-    finally{if(is_resource($fp))fclose($fp);flock($lock,LOCK_UN);fclose($lock);}
+    finally{if(is_resource($fp))fclose($fp);if(is_resource($lock)){flock($lock,LOCK_UN);fclose($lock);}if(is_resource($calendarLock))klio_av_unlock($calendarLock);}
     return $out;
 }

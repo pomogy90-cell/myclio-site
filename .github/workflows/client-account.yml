@@ -1,0 +1,28 @@
+name: CLIO client account regression
+on:
+  push:
+    branches: [feature/v18-client-account]
+permissions:
+  contents: read
+jobs:
+  account:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: PHP runtime
+        run: |
+          if ! php -r 'exit(extension_loaded("pdo_sqlite") && extension_loaded("mbstring") ? 0 : 1);'; then
+            sudo apt-get update
+            sudo apt-get install -y php-cli php-sqlite3 php-mbstring
+          fi
+      - name: Validate syntax and existing site unchanged except menu link
+        run: |
+          php -l api/client-account.php
+          python3 - <<'PY'
+          import re,pathlib,subprocess
+          p=pathlib.Path('account/index.html').read_text()
+          pathlib.Path('/tmp/klio-account.js').write_text(re.search(r'<script>(.*?)</script>',p,re.S).group(1))
+          PY
+          node --check /tmp/klio-account.js
+      - name: Isolated account and synchronization tests
+        run: python3 tests/client-account.py

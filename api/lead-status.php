@@ -56,3 +56,13 @@ function klio_lead_latest($file) {
 function klio_lead_master_id($row) {
     return (string)($row['master_id']??$row['fields']['ID мастера']??'');
 }
+
+/* Public lead types are untrusted input. Only server-generated staff IDs qualify. */
+function klio_lead_is_staff_created($row){
+    return ($row['type']??'')==='employee'&&preg_match('/^klio-emp-[a-f0-9]{24}$/D',(string)($row['id']??''));
+}
+/* A calendar entry is the source of truth for confirmation, not a label on a lead. */
+function klio_lead_linked_booking($items,$id){
+    foreach($items as $it)if(is_array($it)&&empty($it['deleted'])&&($it['source_lead']??null)===$id)return $it;
+    return null;
+}

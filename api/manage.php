@@ -367,11 +367,14 @@ function lead_row($j){
 }
 if ($action === 'leads') {
     $proc = klio_lead_statuses($DATA);
+    foreach(book_load()['items'] as $it)if(empty($it['deleted'])&&!empty($it['source_lead'])&&empty($proc[$it['source_lead']]['del'])){
+        $lid=$it['source_lead'];if(empty($proc[$lid]['done']))$proc[$lid]=klio_lead_status_entry('booked',time(),'Расписание');
+    }
     $wantDone = !empty($_GET['done']); /* done=1 — обработанные заявки (для секции «Обработанные») */
     $rows = [];
     if (file_exists($F_LEADS)) {
         $lines = file($F_LEADS, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
-        $lines = array_slice($lines, -500);
+        // Never drop unprocessed requests due to a fixed tail limit.
         // Keep latest append-only revision of each lead.
         $latest=[];
         foreach($lines as $ln){$x=json_decode($ln,true);if(is_array($x)&&!empty($x['id']))$latest[$x['id']]=$ln;}
@@ -532,6 +535,23 @@ if ($action === 'save') {
     $occupancyChanged=$isNew||$assignmentChanged||($prev&&(
         ($prev['date']??'')!==$date||($prev['start']??'')!==$start||($prev['end']??'')!==$end||
         in_array($prev['state']??'',['canceled','noshow'],true)));
+    // Only management can confirm a public request; link exactly once under calendar lock.
+    $sourceLead=$isNew?(string)($body['source_lead']??''):(string)($prev['source_lead']??'');
+    $linkedClient=$prev['client_id']??null;
+    if($isNew&&$sourceLead!==''){
+        $leadLock=@fopen($DATA.'/employee-leads-write.lock','c+b');
+        if(!$leadLock||!flock($leadLock,LOCK_EX))out(['ok'=>false,'err'=>'Хранилище занято.'],503);
+        register_shutdown_function(function()use($leadLock){flock($leadLock,LOCK_UN);fclose($leadLock);});
+        $source=lead_find($F_LEADS,$sourceLead);
+        if(!$source)out(['ok'=>false,'err'=>'Заявка не найдена.'],404);
+        if($me['role']==='employee'&&!klio_lead_is_staff_created($source))out(['ok'=>false,'err'=>'Подтверждение доступно только администрации.'],403);
+        $existing=klio_lead_linked_booking($b['items'],$sourceLead);
+        if($existing)out(['ok'=>true,'version'=>$b['version'],'item'=>pub_item($existing,$now),'replayed'=>true]);
+        $proc=klio_lead_statuses($DATA);
+        if(!empty($proc[$sourceLead]['del'])||!empty($proc[$sourceLead]['done']))out(['ok'=>false,'err'=>'Заявка закрыта.'],409);
+        if($state!==''||$specId===null)out(['ok'=>false,'err'=>'Назначьте мастера и действующее время записи.'],422);
+        $client=(string)($source['name']??'');$phone=(string)($source['phone']??'');$linkedClient=$source['client_id']??null;
+    }
     if($state===''&&$occupancyChanged){
         try{$check=klio_av_interval($DATA,$b,$slotId,$spec,$date,$start,$end,$id);}
         catch(Throwable $e){out(['ok'=>false,'err'=>'График недоступен.','reason'=>'calendar_unavailable'],503);}
@@ -550,7 +570,7 @@ if ($action === 'save') {
             'id'=>'b' . $b['seq'], 'date'=>$date, 'start'=>$start, 'end'=>$end,
             'client'=>$client, 'phone'=>$phone, 'dir'=>$dir, 'service'=>$serv, 'services'=>$services, 'spec'=>$spec, 'spec_id'=>$specId, 'comment'=>$comm,
             'done'=>$done, 'amount'=>$amount, 'pay'=>$pay, 'reward'=>$reward, 'state'=>$state,
-            'price'=>$body['price']??null,'source_lead'=>$body['source_lead']??null,
+            'price'=>$body['price']??null,'source_lead'=>$sourceLead?:null,'client_id'=>$linkedClient,
             'cash_at'=>null, 'paid_at'=>($amount!==null && $amount>0 && $pay && $state==='')?$now:null,
             'history'=>[['t'=>$now, 'u'=>$user, 'm'=>'Создана запись']],
             'v'=>$ver,
@@ -559,9 +579,13 @@ if ($action === 'save') {
         if ($pay === 'cash' && $amount !== null && $amount > 0 && $state === '') $it['cash_at'] = $now;
         $b['items'][] = $it;
         book_save($b);
+        if($sourceLead!==''){
+            try{klio_lead_status_write_locked($DATA,$sourceLead,'booked',$user);}
+            catch(Throwable $e){error_log('CLIO: booking saved; lead status will be reconciled from calendar');}
+        }
         hist_log('create', 'booking', $it['id'], 'Создана запись', book_info($it), $user, $me['src'],
-            ['client'=>$client, 'phone'=>$phone, 'spec'=>$spec, 'service'=>$svcLine,
-             'after'=>book_snap($it), 'snap'=>book_snap($it)]);
+            ['client'=>$client, 'phone'=>$phone, 'spec'=>$spec, 'spec_id'=>$it['spec_id']??'', 'service'=>$svcLine,
+             'source_lead'=>$sourceLead?:null,'after'=>book_snap($it), 'snap'=>book_snap($it)]);
         out(['ok'=>true, 'version'=>$ver, 'item'=>pub_item($it, $now)]);
     }
 

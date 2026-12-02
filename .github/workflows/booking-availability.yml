@@ -17,7 +17,9 @@ jobs:
           fi
       - name: PHP syntax
         run: |
-          for f in api/booking-availability.php api/availability.php api/manage.php api/employee-live.php api/lead-contract.php api/lead.php; do php -l "$f" || exit 1; done
+          for f in api/booking-availability.php api/availability.php api/manage.php api/employee-live.php api/lead-contract.php api/lead.php api/lead-status.php api/push-routing.php admin/index.php; do php -l "$f" || exit 1; done
+      - name: Management JavaScript syntax
+        run: node --check manage/manage.js
       - name: Step 1 regression
         run: python3 tests/lead-client-identity.py
       - name: Step 2 regression

@@ -25,12 +25,12 @@ function emp_shifts($me){global $DATA;$all=jread($DATA.'/employee-shifts.json',[
 function emp_leads($me){
     global $F_LEADS,$F_LEADSP;
     $items=klio_lead_latest($F_LEADS);$proc=klio_lead_statuses(dirname($F_LEADSP));
-    $items=array_filter($items,function($x)use($me,$proc){return klio_lead_master_id($x)===$me['master_id']&&($proc[$x['id']]['s']??'')!=='deleted';});
+    $items=array_filter($items,function($x)use($me,$proc){return klio_lead_is_staff_created($x)&&klio_lead_master_id($x)===$me['master_id']&&($proc[$x['id']]['s']??'')!=='deleted';});
     $out=[];foreach($items as $x){$p=$proc[$x['id']]??[];$r=lead_row($x);$r['service']=$x['fields']['Услуга']??'';$r['comment']=$x['fields']['Комментарий']??'';$r['status']=!empty($p['done'])?'done':(!empty($p['del'])?'canceled':'new');$out[]=$r;}return array_reverse($out);
 }
 function emp_history($me){
     global $F_HIST;
-    $out=[];if(is_file($F_HIST)){$f=fopen($F_HIST,'rb');if($f){while(($l=fgets($f))!==false){$e=json_decode($l,true);if(!is_array($e))continue;$mid=$e['spec_id']??$e['snap']['spec_id']??$e['after']['spec_id']??(($e['obj']??'')==='lead'?klio_lead_master_id($e['snap']??[]):'');if($mid!==$me['master_id'])continue;$out[]=['title'=>$e['title']??'','text'=>$e['info']??'','t'=>(int)($e['t']??0),'seq'=>(int)($e['seq']??0)];if(count($out)>300)array_shift($out);}fclose($f);}}return array_reverse($out);
+    $out=[];if(is_file($F_HIST)){$f=fopen($F_HIST,'rb');if($f){while(($l=fgets($f))!==false){$e=json_decode($l,true);if(!is_array($e)||($e['obj']??'')==='lead')continue;$mid=$e['spec_id']??$e['snap']['spec_id']??$e['after']['spec_id']??(($e['obj']??'')==='lead'?klio_lead_master_id($e['snap']??[]):'');if($mid!==$me['master_id'])continue;$out[]=['title'=>$e['title']??'','text'=>$e['info']??'','t'=>(int)($e['t']??0),'seq'=>(int)($e['seq']??0)];if(count($out)>300)array_shift($out);}fclose($f);}}return array_reverse($out);
 }
 function emp_validate_save($b,$me,$book){
     $p=emp_profile($me);$id=(string)($b['id']??'');$old=null;

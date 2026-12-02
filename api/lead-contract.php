@@ -48,7 +48,7 @@ function klio_booking_detail($clean,$masterId){
             'requested_time'=>klio_booking_text($clean['Желаемое время']??$clean['Время']??'')];
 }
 function klio_booking_accept($id,$replayed=false){
-    echo json_encode(['status'=>'accepted','id'=>$id,'booking_state'=>'pending_confirmation','replayed'=>$replayed],JSON_UNESCAPED_UNICODE);exit;
+    echo json_encode(['status'=>'accepted','id'=>$id,'booking_state'=>'pending_confirmation','callback_minutes'=>20,'callback_during_working_hours'=>true,'replayed'=>$replayed],JSON_UNESCAPED_UNICODE);exit;
 }
 function klio_booking_scope($clientId,$phone,$ip){
     return $clientId!==null?'client:'.$clientId:'guest:'.hash('sha256',$phone.'|'.$ip);
@@ -63,20 +63,19 @@ require_once __DIR__.'/booking-availability.php';
 function klio_booking_store($dir,$log,$rec){
     // Shared lock with existing staff-side lead updates. Duplicate check and
     // append are one critical section. Never truncate or rewrite lead history.
-    $calendarLock=null;$lock=null;$fp=null;$out=null;
+    $lock=null;$fp=null;$out=null;
     try{
-        $calendarLock=klio_av_lock($dir,LOCK_SH);
         $lock=@fopen($dir.'/employee-leads-write.lock','c+b');
         if(!$lock)throw new RuntimeException('Lead lock unavailable');
         if(!flock($lock,LOCK_EX))throw new RuntimeException('Lead lock unavailable');
         $now=$rec['ts'];$scope=$rec['request_scope'];$key=$rec['request_id'];$hash=$rec['request_hash'];
-        $throttled=false;$replay=null;$conflict=false;
+        $recentIp=0;$recentScope=0;$replay=null;$conflict=false;
         if(is_file($log)){
             $fp=fopen($log,'rb');if(!$fp)throw new RuntimeException('Cannot read leads');
             while(($line=fgets($fp))!==false){
                 $j=json_decode($line,true);if(!is_array($j))continue;
                 $age=$now-(int)($j['ts']??0);if($age<0)$age=0;
-                if($age<60&&(($j['ip']??'')===$rec['ip']||($j['phone']??'')===$rec['phone']))$throttled=true;
+                if($age<60){if(($j['ip']??'')===$rec['ip'])$recentIp++;if(($j['request_scope']??null)===$scope)$recentScope++;}
                 if(($j['request_scope']??null)!==$scope||!is_string($j['id']??null))continue;
                 if($key!==null&&($j['request_id']??null)===$key){
                     if(($j['request_hash']??null)===$hash)$replay=$j['id'];else $conflict=true;
@@ -86,18 +85,15 @@ function klio_booking_store($dir,$log,$rec){
         }
         if($conflict)$out=['error'=>'request_id_conflict','status'=>409];
         elseif($replay!==null)$out=['id'=>$replay,'replayed'=>true];
-        elseif($throttled)$out=['error'=>'rate_limit','status'=>429];
+        elseif($recentIp>=120||$recentScope>=30)$out=['error'=>'rate_limit','status'=>429];
         else{
-            $checked=klio_av_lead($dir,$rec);
-            if($checked['available']===false)$out=['error'=>$checked['reason'],'status'=>$checked['reason']==='slot_busy'?409:422];
-            else {
-                $rec['availability']=$checked;
-                $raw=json_encode($rec,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)."\n";
-                if(@file_put_contents($log,$raw,FILE_APPEND|LOCK_EX)!==strlen($raw))throw new RuntimeException('Cannot append lead');
-                $out=['id'=>$rec['id'],'replayed'=>false];
-            }
+            // A request is a wish, not a hold. Even an occupied time can be requested.
+            $rec['availability']=['available'=>null,'reason'=>'manual_confirmation'];
+            $raw=json_encode($rec,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)."\n";
+            if(@file_put_contents($log,$raw,FILE_APPEND|LOCK_EX)!==strlen($raw))throw new RuntimeException('Cannot append lead');
+            $out=['id'=>$rec['id'],'replayed'=>false];
         }
     }catch(Throwable $e){error_log('CLIO booking store unavailable');$out=['error'=>'save_failed','status'=>503];}
-    finally{if(is_resource($fp))fclose($fp);if(is_resource($lock)){flock($lock,LOCK_UN);fclose($lock);}if(is_resource($calendarLock))klio_av_unlock($calendarLock);}
+    finally{if(is_resource($fp))fclose($fp);if(is_resource($lock)){flock($lock,LOCK_UN);fclose($lock);}}
     return $out;
 }

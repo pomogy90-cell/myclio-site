@@ -75,26 +75,30 @@ ka_create($o,['login'=>'other-fixture','password'=>getenv('FIX_OTHER'),'name'=>'
         date=(datetime.date.today()+datetime.timedelta(days=1)).isoformat()
         lead=request("/api/lead.php",{"type":"Запись","page":"/","fields":{"Имя":"Тестовый клиент","Телефон":"70000000001","Мастер":profiles[0]["name"],"ID мастера":profiles[0]["id"],"Направление":direction,"Услуга":service,"Желаемая дата":date,"Желаемое время":"11:00"}})
         assert lead["status"]=="accepted"; lid=lead["id"]
-        assert lid in lead_ids(owner) and lid in lead_ids(admin) and lid in lead_ids(emp) and lid not in lead_ids(other)
+        assert lid in lead_ids(owner) and lid in lead_ids(admin) and lid not in lead_ids(emp) and lid not in lead_ids(other)
         assert lid in panel("/admin/index.php?p=leads")
-        assert any(x["text"] for x in manage("employee_history",emp)["rows"])
-        print("PASS website lead -> owner, admin panel and assigned employee only",flush=True)
+        assert not manage("employee_history",emp)["rows"]
+        assert not manage("employee_notifications",emp)["rows"]
+        print("PASS pending website lead visible to management only; no employee history or notifications",flush=True)
         path="/admin/index.php?p=leads"
         def panel_status(status,action="lead_status"):
             page=panel(path)
             return panel(path,{"action":action,"id":lid,"st":status,"back":"index.php?p=leads","csrf":csrf(page)})
         panel_status("called")
-        assert lid in lead_ids(owner) and lead_ids(emp)[lid]["status"]=="new"
+        assert lid in lead_ids(owner) and lid not in lead_ids(emp)
         panel_status("booked")
-        assert lid not in lead_ids(owner) and lid in lead_ids(owner,True) and lead_ids(emp)[lid]["status"]=="done"
+        assert lid in lead_ids(owner) and lid not in lead_ids(emp)
         panel_status("new")
-        assert lid in lead_ids(owner) and lead_ids(emp)[lid]["status"]=="new"
-        print("PASS panel lead status changes and reopening propagate to both apps",flush=True)
+        assert lid in lead_ids(owner) and lid not in lead_ids(emp)
+        print("PASS marking a lead booked without an actual calendar entry cannot confirm it",flush=True)
         assert manage("cash_opening",owner,{"amount":0})["ok"]
         booking={"source_lead":lid,"client":"Тестовый клиент","phone":"70000000001","service":service,"dir":direction,"spec":profiles[0]["name"],"date":date,"start":"11:00","end":"12:00","price":1000}
-        x=manage("save",emp,booking)["item"];bid=x["id"]
-        assert manage("save",emp,booking)["item"]["id"]==bid
-        assert manage("lead_done",emp,{"id":lid})["ok"]
+        manage("save",emp,booking,expect=403)
+        manage("lead_done",emp,{"id":lid},expect=403)
+        x=manage("save",admin,booking)["item"];bid=x["id"]
+        assert manage("save",owner,booking)["item"]["id"]==bid
+        assert lid not in lead_ids(emp)
+        assert bid in {z["id"] for z in manage("state",emp)["items"]}
         assert lid in lead_ids(owner,True) and lid in lead_ids(admin,True)
         assert bid in {z["id"] for z in manage("state",admin)["items"]}
         assert bid in {z["id"] for z in manage("state",owner)["items"]}
@@ -157,18 +161,34 @@ ka_create($o,['login'=>'other-fixture','password'=>getenv('FIX_OTHER'),'name'=>'
         assert availability(start="15:00")["available"] is True
         assert manage("save",emp,race)["ok"]
         print("PASS eight simultaneous confirmed saves: one success; cancellation/delete release; reopening rechecks; unchanged edits remain possible",flush=True)
-        # New public requests at occupied times must fail, not append.
+        # Distinct public requests remain accepted at the same or already occupied time.
         leadfile=data/"leads.jsonl"
         oldrows=[json.loads(l) for l in leadfile.read_text().splitlines()]
         for row in oldrows:row["ts"]=1
         leadfile.write_text("".join(json.dumps(row)+"\n" for row in oldrows))
         oldbytes=leadfile.read_bytes()
-        request("/api/lead.php",{"type":"Запись","page":"app","fields":{"Имя":"Тестовый клиент 2","Телефон":"70000000002","Мастер":profiles[0]["name"],"ID мастера":profiles[0]["id"],"Направление":direction,"Услуга":service,"Желаемая дата":date,"Желаемое время":"15:30"}},expect=409)
-        assert leadfile.read_bytes()==oldbytes
-        lead2=request("/api/lead.php",{"type":"Запись","page":"app","fields":{"Имя":"Тестовый клиент 2","Телефон":"70000000002","Мастер":profiles[0]["name"],"ID мастера":profiles[0]["id"],"Направление":direction,"Услуга":service,"Желаемая дата":date,"Желаемое время":"17:00"}})
-        assert lead2["booking_state"]=="pending_confirmation"
-        assert availability(start="17:00")["available"] is True
-        print("PASS public intake rejects occupied intervals; pending request does not falsely reserve or confirm time",flush=True)
+        def public_request(i):
+            payload={"type":"Запись","page":"app" if i%2 else "#page-zapis","fields":{"Имя":"Клиент "+str(i),"Телефон":"790000000"+str(10+i),"Мастер":profiles[0]["name"],"ID мастера":profiles[0]["id"],"Направление":direction,"Услуга":service,"Желаемая дата":date,"Желаемое время":"15:30"}}
+            return request("/api/lead.php",payload)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            accepted=list(pool.map(public_request,range(8)))
+        ids={x["id"] for x in accepted}
+        assert len(ids)==8 and all(x["booking_state"]=="pending_confirmation" and x["callback_minutes"]==20 for x in accepted)
+        assert leadfile.read_bytes().startswith(oldbytes)
+        assert ids<=set(lead_ids(owner)) and ids<=set(lead_ids(admin)) and not ids&set(lead_ids(emp))
+        assert all(i in panel("/admin/index.php?p=leads") for i in ids)
+        assert not any("Клиент " in r["text"] for r in manage("employee_notifications",emp)["rows"])
+        first=accepted[0]["id"]
+        manage("save",emp,dict(nolead,source_lead=first,start="17:00",end="18:30"),expect=403)
+        manage("save",admin,dict(nolead,source_lead=first,start="15:30",end="17:00"),expect=409)
+        confirmed=manage("save",admin,dict(nolead,source_lead=first,start="17:00",end="18:30"))["item"]
+        assert confirmed["source_lead"]==first and confirmed["client"]=="Клиент 0"
+        assert first not in lead_ids(owner) and first in lead_ids(owner,True)
+        assert ids-{first}<=set(lead_ids(owner)) and ids-{first}<=set(lead_ids(admin))
+        assert confirmed["id"] in {x["id"] for x in manage("state",emp)["items"]}
+        assert confirmed["id"] not in {x["id"] for x in manage("state",other)["items"]}
+        assert manage("save",owner,dict(nolead,source_lead=first,start="17:00",end="18:30"))["item"]["id"]==confirmed["id"]
+        print("PASS 8 distinct simultaneous requests at occupied time; all retained, management-only, confirmation assigns one actual interval and seven remain pending",flush=True)
         bookfile=data/"bookings.json";saved=bookfile.read_bytes()
         bookfile.write_text("{invalid")
         manage("save",owner,dict(nolead,start="18:00",end="19:00"),expect=503)
@@ -204,6 +224,8 @@ ka_create($o,['login'=>'other-fixture','password'=>getenv('FIX_OTHER'),'name'=>'
             out=subprocess.check_output(["php","-r",code],cwd=site,input=json.dumps(ev).encode())
             return json.loads(out)
         t=targets({"obj":"lead","type":"lead_new","oid":lid,"spec_id":"test-master-a","seq":50})
+        assert set(t)=={devices["owner"],devices["admin"]}
+        t=targets({"obj":"booking","type":"create","oid":confirmed["id"],"spec_id":"test-master-a","seq":51})
         assert set(t)=={devices["owner"],devices["admin"],devices["employee"]}
         assert t[devices["employee"]]["role"]=="employee"
         assert set(targets({"obj":"cash","type":"cash_payout","seq":51}))=={devices["owner"]}

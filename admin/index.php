@@ -188,6 +188,10 @@ function panel_lead_change($id,$status){
         if(!$lead)throw new InvalidArgumentException('Lead not found');
         $prev=klio_lead_statuses($DATA_DIR)[$id]['s']??'new';
         if($prev==='deleted'&&$status!=='deleted')throw new InvalidArgumentException('Lead deleted');
+        if($status==='booked'){
+            $book=klio_lead_json($DATA_DIR.'/bookings.json');
+            if(!klio_lead_linked_booking($book['items']??[],$id))throw new InvalidArgumentException('Сначала назначьте время в расписании');
+        }
         if($prev===$status)return;
         $u=panel_user();if(!$u)throw new RuntimeException('Access revoked');
         klio_lead_status_write_locked($DATA_DIR,$id,$status,$u['name']);

@@ -55,7 +55,7 @@ function kp_can_receive($u,$ev) {
     if($obj==='comms')return isset($ev['recipient'])&&$u['id']===$ev['recipient'];
     if($role==='owner')return in_array($obj,['booking','lead','cash','access','finance'],true);
     if($role==='administrator')return in_array($obj,['booking','lead'],true);
-    if($role!=='employee'||!in_array($obj,['booking','lead'],true))return false;
+    if($role!=='employee'||$obj!=='booking')return false;
     return !empty($u['master_id'])&&in_array($u['master_id'],kp_event_masters($ev),true);
 }
 function kp_payload($ev,$u,$binding) {

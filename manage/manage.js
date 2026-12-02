@@ -1451,6 +1451,7 @@ function openCard(bid, soft, prefill){
     var data = collect();
     if (extra) for (var k in extra) data[k] = extra[k];
     data.action = 'save';
+    if(isNew && prefill && prefill.source_lead)data.source_lead=prefill.source_lead;
     if (!data.service) { toast('Укажите услугу'); return; }
     if (!data.spec) { toast('Выберите специалиста'); return; }
     $('mcSave').disabled = true;
@@ -1459,6 +1460,7 @@ function openCard(bid, soft, prefill){
       S.items[j.item.id] = j.item;
       S.dirty = false;
       refreshViews(); updateBadges();
+      if(data.source_lead && S.view==='leads')renderLeads();
       ovl.remove(); /* 28.11-В16: после «Сохранить» карточка закрывается */
       toast(extra && extra.state ? 'Готово' : 'Сохранено');
     }).catch(function(e){
@@ -2007,7 +2009,7 @@ function openLeadCard(l, readonly){
   };
   document.getElementById('mlBook').onclick = function(){
     /* предзаполняем запись: желаемые дата/время из заявки */
-    var fields=l.fields||{}; var requested=fields['Мастер']; var pre = {date: todayStr(), client: l.name || '', phone: l.phone ? '+' + l.phone : '', service: leadSvc(l), dir:fields['Направление']||'', spec:requested==='Любой мастер'||requested==='Без мастера'?'':requested||''};
+    var fields=l.fields||{}; var requested=fields['Мастер']; var pre = {source_lead:l.id,date: todayStr(), client: l.name || '', phone: l.phone ? '+' + l.phone : '', service: leadSvc(l), dir:fields['Направление']||'', spec:requested==='Любой мастер'||requested==='Без мастера'?'':requested||''};
     var dt = Date.parse((l.wdate || '').replace(/(\d{2})\.(\d{2})\.(\d{4})/, '$2/$1/$3'));
     var iso = '';
     if (/^\d{4}-\d{2}-\d{2}$/.test(l.wdate || '')) iso = l.wdate;
@@ -2018,16 +2020,7 @@ function openLeadCard(l, readonly){
     if (tm) pre.start = p2(+tm[1]) + ':' + p2(+tm[2]);
     ovl.remove();
     openCard(null, false, pre);
-    var mc = document.getElementById('mngOvl');
-    if (mc) {
-      var note = document.createElement('div');
-      note.style.cssText = 'margin-top:10px;width:100%';
-      note.innerHTML = '<button class="mng-btn sm" id="mcLeadDone">Заявка обработана ✓</button>';
-      mc.querySelector('.mng-actions').appendChild(note);
-      document.getElementById('mcLeadDone').onclick = function(){
-        api(null, {action:'lead_done', id:l.id}).then(function(){ note.remove(); toast('Заявка отмечена обработанной'); if (S.view === 'leads') renderLeads(); });
-      };
-    }
+    // Saving the calendar card confirms the lead on the server.
   };
 }
 function renderLeads(){

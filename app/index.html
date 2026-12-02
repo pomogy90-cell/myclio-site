@@ -232,7 +232,7 @@ if ('serviceWorker' in navigator) {
 
     <section class="screen" id="s-book">
       <h2 class="sec" style="margin-top:14px">Запись в салон</h2>
-      <p class="hint">Оставьте заявку — администратор перезвонит в течение 15 минут в рабочее время и подтвердит запись.</p>
+      <p class="hint">Оставьте заявку — администратор свяжется с вами в течение 20 минут в рабочее время для подтверждения записи.</p>
       <div class="blk"><div class="blk-t">Услуга</div><div class="chips" id="bChips"></div></div>
       <div class="blk"><div class="blk-t">Мастер</div><div class="mchips" id="bMasters"></div><label class="hint" style="display:block;margin-top:8px">Конкретная услуга<select id="bDetail" aria-label="Конкретная услуга" style="width:100%;margin-top:5px"><option value="">Уточнить при записи</option></select></label></div>
       <div class="blk"><div class="blk-t">Дата и время</div>
@@ -290,7 +290,7 @@ if ('serviceWorker' in navigator) {
       <div class="succ">
         <div class="ok"><svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></div>
         <h2 id="okTitle">Заявка отправлена</h2>
-        <p id="okText">Администратор свяжется с вами в течение 15 минут в рабочее время.</p>
+        <p id="okText">Администратор свяжется с вами в течение 20 минут в рабочее время для подтверждения записи.</p>
         <div class="ok-sum" id="okSum" style="display:none"></div>
         <button class="btn btn-p" data-go="s-home" style="max-width:260px">На главную</button>
       </div>
@@ -597,7 +597,7 @@ async function submitBooking(btnId,nameSel,phoneSel,chipBox,mBox,dSel,tSel){
   const btn=$(btnId),old=btn.textContent; btn.disabled=true; btn.textContent='Отправка…';
   const ok=await postLeadApp('Запись из приложения', fields);
   btn.disabled=false; btn.textContent=old;
-  if(ok){ success('Благодарим за вашу заявку!','В ближайшее время наш специалист свяжется с вами для подтверждения записи.',bookSum(chipBox,mBox,dSel,tSel)); }
+  if(ok){ success('Благодарим за вашу заявку!','Администратор свяжется с вами в течение 20 минут в рабочее время для подтверждения записи.',bookSum(chipBox,mBox,dSel,tSel)); }
   else{ toast('Не удалось отправить — проверьте интернет и нажмите «Отправить» ещё раз. Данные сохранены.'); }
 }
 $('#bSend').addEventListener('click',()=>submitBooking('#bSend','#bName','#bPhone','#bChips','#bMasters','#bDate','#bTime'));

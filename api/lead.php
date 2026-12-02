@@ -62,7 +62,7 @@ if ($masterId!=='' || ($master!=='' && $master!=='Любой мастер' && $m
     $fields['Мастер']=$profile['name']; $fields['ID мастера']=$profile['id']; $assignedMasterId=$profile['id'];
 }
 
-/* rate-limit: не чаще 1 заявки в 60 сек с одного IP или на один телефон */
+/* Distinct customer requests are accepted; only high-volume abuse is limited. */
 $dir = __DIR__ . '/data';
 if (!is_dir($dir)) { @mkdir($dir, 0750, true); }
 $log = $dir . '/leads.jsonl';

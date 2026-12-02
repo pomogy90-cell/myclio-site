@@ -133,8 +133,8 @@ sealed class LocalHost : IDisposable
             using var client=new HttpClient{Timeout=TimeSpan.FromSeconds(1)};client.DefaultRequestHeaders.Add("X-Klio-Local",Secret);
             for(int i=0;i<30&&!server.HasExited;i++)
             {
-                try{if(await client.GetStringAsync(new Uri(Origin,"/__klio_health"))=="klio-local-ok")return;}catch(HttpRequestException){}catch(TaskCanceledException){}
-                await Task.Delay(150);
+                try{if(await client.GetStringAsync(new Uri(Origin,"/__klio_health")).ConfigureAwait(false)=="klio-local-ok")return;}catch(HttpRequestException){}catch(TaskCanceledException){}
+                await Task.Delay(150).ConfigureAwait(false);
             }
             Dispose();
         }
@@ -202,8 +202,10 @@ static class SelfTest
             var r=await c.PostAsync("admin/index.php",new FormUrlEncodedContent(new Dictionary<string,string>{{"action","login"},{"login","local-owner"},{"password",pw},{"csrf",csrf}}));
             if(!r.IsSuccessStatusCode)throw new Exception("Login failed.");
             string panel=await c.GetStringAsync("admin/index.php?p=leads");
+            string profile=await c.GetStringAsync("admin/index.php?p=client&kind=lead&id=klio-local-demo");
+            if(!profile.Contains("Скидка 20%")||!profile.Contains("Тестовый клиент"))throw new Exception("Local customer profile or coupon missing.");
             if(!panel.Contains("data-client-profile")||!panel.Contains("Тестовый клиент"))throw new Exception("Panel fixture missing.");
-            if(!await c.GetStringAsync("manage/manage.js").ContinueWith(t=>t.Result.Contains("function openCard(")))throw new Exception("Management asset missing.");
+            if(!(await c.GetStringAsync("manage/manage.js")).Contains("function openCard("))throw new Exception("Management asset missing.");
             if((await c.GetAsync("api/data/access-state.json")).StatusCode!=HttpStatusCode.Forbidden)throw new Exception("Private file exposed.");
             using var outsider=new HttpClient{BaseAddress=host.Origin};
             if((await outsider.GetAsync("admin/index.php")).StatusCode!=HttpStatusCode.Forbidden)throw new Exception("Local guard failed.");

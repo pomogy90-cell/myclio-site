@@ -14,7 +14,7 @@ function klio_lead_status_entry($s,$at,$by='') {
     if (in_array($s,['cancel','deleted'],true)) $row['del']=max(1,(int)$at);
     return $row;
 }
-function klio_lead_statuses($dir) {
+function klio_lead_raw_statuses($dir) {
     $out=[];
     foreach (klio_lead_json($dir.'/status.json') as $id=>$row) {
         if (is_array($row)&&in_array($row['s']??'',['new','called','booked','done','cancel'],true))
@@ -62,7 +62,29 @@ function klio_lead_is_staff_created($row){
     return ($row['type']??'')==='employee'&&preg_match('/^klio-emp-[a-f0-9]{24}$/D',(string)($row['id']??''));
 }
 /* A calendar entry is the source of truth for confirmation, not a label on a lead. */
-function klio_lead_linked_booking($items,$id){
-    foreach($items as $it)if(is_array($it)&&empty($it['deleted'])&&($it['source_lead']??null)===$id)return $it;
+function klio_lead_linked_booking($items,$id,$includeDeleted=false){
+    foreach($items as $it)if(is_array($it)&&($includeDeleted||empty($it['deleted']))&&($it['source_lead']??null)===$id)return $it;
     return null;
+}
+function klio_lead_booking_state($it){
+    if(!empty($it['deleted']))return 'deleted';
+    if(in_array($it['state']??'',['canceled','noshow'],true))return $it['state'];
+    if(!empty($it['done']))return 'completed';
+    return 'confirmed';
+}
+function klio_lead_statuses($dir,$book=null){
+    $out=klio_lead_raw_statuses($dir);
+    if($book===null)$book=klio_lead_json($dir.'/bookings.json');
+    foreach($book['items']??[] as $it){
+        $id=$it['source_lead']??null;
+        if(!is_string($id)||$id===''||($out[$id]['s']??'')==='deleted')continue;
+        $c=$it['confirmation']??[];
+        $at=(int)($c['at']??$out[$id]['t']??$it['history'][0]['t']??0);
+        $by=(string)($c['by']??$out[$id]['by']??$it['history'][0]['u']??'Расписание');
+        $state=klio_lead_booking_state($it);
+        $out[$id]=klio_lead_status_entry($state==='confirmed'?'booked':'done',$at,$by)+[
+            'booking_id'=>$it['id'],'booking_state'=>$state
+        ];
+    }
+    return $out;
 }

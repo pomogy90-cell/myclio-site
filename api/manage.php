@@ -36,6 +36,7 @@ require_once __DIR__.'/master-catalog.php';
 require_once __DIR__.'/booking-availability.php';
 require_once __DIR__.'/lead-status.php';
 require_once __DIR__.'/event-log.php';
+require_once __DIR__.'/crm-link.php';
 
 /* ----- журнал «История действий»: только добавление, без API на изменение/удаление ----- */
 function hist_log($type, $obj, $oid, $title, $info, $user, $src, $extra = []){
@@ -77,7 +78,7 @@ function book_info($it){
 /* снимок записи для журнала (все поля, включая финансы) */
 function book_snap($it){
     $s = [];
-    foreach (['date','start','end','client','phone','dir','service','services','spec','spec_id','comment','done','amount','pay','reward','state','src','needinfo','price_src','price'] as $k)
+    foreach (['date','start','end','client','phone','dir','service','services','spec','spec_id','comment','done','amount','pay','reward','state','src','needinfo','price_src','price','source_lead','client_id'] as $k)
         $s[$k] = $it[$k] ?? null;
     return $s;
 }
@@ -85,13 +86,9 @@ function book_snap($it){
 /* ----- блокировка-хранилище записей ----- */
 function book_load(){ global $DATA; try{return klio_av_book($DATA);}catch(Throwable $e){out(['ok'=>false,'err'=>'Хранилище записей недоступно.','reason'=>'calendar_unavailable'],503);} }
 function book_save($b){
-    global $F_BOOK;
-    $tmp=tempnam(dirname($F_BOOK),'booking-');
-    if($tmp===false)out(['ok'=>false,'err'=>'Ошибка хранилища.'],503);
-    $raw=json_encode($b,JSON_UNESCAPED_UNICODE);
-    if($raw===false||file_put_contents($tmp,$raw)!==strlen($raw)||!chmod($tmp,0600)||!rename($tmp,$F_BOOK)){
-        @unlink($tmp);out(['ok'=>false,'err'=>'Ошибка сохранения.'],503);
-    }
+    global $DATA;
+    try{klio_crm_write_book($DATA,$b);}
+    catch(Throwable $e){out(['ok'=>false,'err'=>'Ошибка сохранения.'],503);}
 }
 
 /* ----- касса: накопительный учёт наличных -----
@@ -363,13 +360,11 @@ function lead_row($j){
         }
     }
     return ['id'=>$j['id'], 'ts'=>(int)($j['ts'] ?? 0), 'date'=>$j['date'] ?? '', 'name'=>$j['name'] ?? '', 'phone'=>$j['phone'] ?? '',
-            'type'=>$j['type'] ?? '', 'page'=>$j['page'] ?? '', 'fields'=>$f, 'wdate'=>$wdate, 'wtime'=>$wtime, 'master_id'=>klio_lead_master_id($j)];
+            'type'=>$j['type'] ?? '', 'page'=>$j['page'] ?? '', 'fields'=>$f, 'wdate'=>$wdate, 'wtime'=>$wtime, 'master_id'=>klio_lead_master_id($j),
+            'client_id'=>$j['client_id']??null,'source'=>$j['source']??(($j['page']??'')==='app'?'app':'site')];
 }
 if ($action === 'leads') {
-    $proc = klio_lead_statuses($DATA);
-    foreach(book_load()['items'] as $it)if(empty($it['deleted'])&&!empty($it['source_lead'])&&empty($proc[$it['source_lead']]['del'])){
-        $lid=$it['source_lead'];if(empty($proc[$lid]['done']))$proc[$lid]=klio_lead_status_entry('booked',time(),'Расписание');
-    }
+    $proc = klio_lead_statuses($DATA,book_load());
     $wantDone = !empty($_GET['done']); /* done=1 — обработанные заявки (для секции «Обработанные») */
     $rows = [];
     if (file_exists($F_LEADS)) {
@@ -387,16 +382,18 @@ if ($action === 'leads') {
                 $r = lead_row($j);
                 $r['done_by'] = (string)($p['by'] ?? '');
                 $r['done_t'] = (int)$p['done'];
+                $r['booking_id']=$p['booking_id']??null;
+                $r['booking_state']=$p['booking_state']??null;
                 $rows[] = $r;
             } else {
                 if (!empty($p['done'])||!empty($p['del'])) continue; /* обработана или удалена */
-                $rows[] = lead_row($j);
+                $r=lead_row($j);$r['booking_id']=null;$r['booking_state']='pending_confirmation';$rows[]=$r;
             }
         }
     }
     if ($wantDone) {
         usort($rows, function($a, $b){ return ($b['done_t'] ?? 0) <=> ($a['done_t'] ?? 0); });
-        $rows = array_slice($rows, 0, 50);
+        // Preserve all processed requests; pagination belongs to the UI stage.
         out(['ok'=>true, 'leads'=>$rows]);
     }
     out(['ok'=>true, 'leads'=>array_reverse($rows)]);
@@ -453,7 +450,7 @@ function lead_find($f, $id){
 /* ================= STATE: синхронизация ================= */
 if ($action === 'state') {
     $since = (int)($_GET['since'] ?? 0);
-    $b = book_load();
+    $b = klio_crm_recover_pending($DATA,book_load());
     $now = time();
     $items = [];
     foreach ($b['items'] as $it) {
@@ -545,12 +542,23 @@ if ($action === 'save') {
         $source=lead_find($F_LEADS,$sourceLead);
         if(!$source)out(['ok'=>false,'err'=>'Заявка не найдена.'],404);
         if($me['role']==='employee'&&!klio_lead_is_staff_created($source))out(['ok'=>false,'err'=>'Подтверждение доступно только администрации.'],403);
-        $existing=klio_lead_linked_booking($b['items'],$sourceLead);
-        if($existing)out(['ok'=>true,'version'=>$b['version'],'item'=>pub_item($existing,$now),'replayed'=>true]);
+        $existing=klio_lead_linked_booking($b['items'],$sourceLead,true);
+        if($existing){
+            if($me['role']==='employee'&&!emp_own($existing,$me))out(['ok'=>false,'err'=>'Запись недоступна.'],403);
+            if(!empty($existing['deleted']))out(['ok'=>false,'err'=>'Связанная запись удалена; повторное создание из этой заявки запрещено.','reason'=>'linked_booking_deleted'],409);
+            $b=klio_crm_flush_confirmations($DATA,$b);
+            $existing=klio_lead_linked_booking($b['items'],$sourceLead);
+            out(['ok'=>true,'version'=>$b['version'],'item'=>pub_item($existing,$now),'replayed'=>true]);
+        }
         $proc=klio_lead_statuses($DATA);
         if(!empty($proc[$sourceLead]['del'])||!empty($proc[$sourceLead]['done']))out(['ok'=>false,'err'=>'Заявка закрыта.'],409);
         if($state!==''||$specId===null)out(['ok'=>false,'err'=>'Назначьте мастера и действующее время записи.'],422);
         $client=(string)($source['name']??'');$phone=(string)($source['phone']??'');$linkedClient=$source['client_id']??null;
+    }
+    if(!$isNew&&$linkedClient!==null){
+        $samePhone=preg_replace('/\D/','',$phone)===preg_replace('/\D/','',(string)($prev['phone']??''));
+        if($client!==($prev['client']??'')||!$samePhone)out(['ok'=>false,'err'=>'Запись связана с личным кабинетом. Смена клиента недоступна.','reason'=>'linked_client_immutable'],409);
+        $client=$prev['client'];$phone=$prev['phone'];
     }
     if($state===''&&$occupancyChanged){
         try{$check=klio_av_interval($DATA,$b,$slotId,$spec,$date,$start,$end,$id);}
@@ -577,15 +585,32 @@ if ($action === 'save') {
         ];
         /* метка поступления наличных в кассу: первая фиксация оплаты «Наличные» */
         if ($pay === 'cash' && $amount !== null && $amount > 0 && $state === '') $it['cash_at'] = $now;
+        if($sourceLead!==''){
+            $it['confirmation']=['at'=>$now,'by'=>$user,'actor_id'=>$me['id'],'src'=>$me['src'],
+                'requested_date'=>$source['booking']['requested_date']??$source['fields']['Желаемая дата']??'',
+                'requested_time'=>$source['booking']['requested_time']??$source['fields']['Желаемое время']??'',
+                'requested_master_id'=>klio_lead_master_id($source)];
+            $it['confirmation_event']=[
+                't'=>$now,'user'=>$user,'src'=>$me['src'],'type'=>'create','obj'=>'booking','oid'=>$it['id'],
+                'title'=>'Создана запись','info'=>book_info($it),'client'=>$client,'phone'=>$phone,'spec'=>$spec,
+                'spec_id'=>$it['spec_id']??'','service'=>$svcLine,'source_lead'=>$sourceLead,'client_id'=>$linkedClient,
+                'after'=>book_snap($it),'snap'=>book_snap($it),'event_key'=>'lead-confirmation:'.$sourceLead
+            ];
+        }
         $b['items'][] = $it;
         book_save($b);
         if($sourceLead!==''){
+            // Calendar is the authoritative atomic commit. The status overlay
+            // is a projection; a failed write must not cause a duplicate.
             try{klio_lead_status_write_locked($DATA,$sourceLead,'booked',$user);}
-            catch(Throwable $e){error_log('CLIO: booking saved; lead status will be reconciled from calendar');}
+            catch(Throwable $e){error_log('CLIO: booking saved; lead status projected from calendar');}
+            $b=klio_crm_flush_confirmations($DATA,$b);
+            $it=klio_lead_linked_booking($b['items'],$sourceLead);
+        }else{
+            hist_log('create','booking',$it['id'],'Создана запись',book_info($it),$user,$me['src'],
+                ['client'=>$client,'phone'=>$phone,'spec'=>$spec,'spec_id'=>$it['spec_id']??'','service'=>$svcLine,
+                 'after'=>book_snap($it),'snap'=>book_snap($it)]);
         }
-        hist_log('create', 'booking', $it['id'], 'Создана запись', book_info($it), $user, $me['src'],
-            ['client'=>$client, 'phone'=>$phone, 'spec'=>$spec, 'spec_id'=>$it['spec_id']??'', 'service'=>$svcLine,
-             'source_lead'=>$sourceLead?:null,'after'=>book_snap($it), 'snap'=>book_snap($it)]);
         out(['ok'=>true, 'version'=>$ver, 'item'=>pub_item($it, $now)]);
     }
 
@@ -638,7 +663,8 @@ if ($action === 'save') {
     book_save($b);
 
     /* ----- типизированные события в журнал «История действий» ----- */
-    $evBase = ['client'=>$client, 'phone'=>$phone, 'spec'=>$spec, 'spec_id'=>$specId, 'service'=>$svcLine];
+    $evBase = ['client'=>$client, 'phone'=>$phone, 'spec'=>$spec, 'spec_id'=>$specId, 'service'=>$svcLine,
+        'source_lead'=>$sourceLead?:null,'client_id'=>$linkedClient];
     $evInfo = book_info($it);
     $evs = []; /* [type, title, before, after, fin] */
     if(($old['price']??null)!==($it['price']??null))$evs[]=['price_change','Изменена стоимость услуги',['Стоимость'=>$old['price']??null],['Стоимость'=>$it['price']??null],1];
@@ -884,11 +910,14 @@ if ($action === 'delete') {
             array_splice($b['items'], $i, 1);
             $b['version']++;
             /* tombstone, чтобы клиенты убрали запись */
-            $b['items'][] = ['id'=>$id, 'deleted'=>true, 'v'=>$b['version']];
+            $tomb=['id'=>$id,'deleted'=>true,'v'=>$b['version']];
+            foreach(['source_lead','client_id','confirmation','confirmation_event'] as $k)if(array_key_exists($k,$x))$tomb[$k]=$x[$k];
+            $b['items'][]=$tomb;
             book_save($b);
             hist_log('delete', 'booking', $id, 'Запись удалена', $info, $me['name'] ?: '—', $me['src'],
                 ['client'=>$snap['client'] ?? '', 'phone'=>$snap['phone'] ?? '', 'spec'=>$snap['spec'] ?? '',
-                 'service'=>$snap['service'] ?? '', 'del'=>1, 'before'=>$snap, 'snap'=>$snap]);
+                 'service'=>$snap['service'] ?? '', 'spec_id'=>$snap['spec_id']??'', 'source_lead'=>$snap['source_lead']??null,
+                 'client_id'=>$snap['client_id']??null,'del'=>1, 'before'=>$snap, 'snap'=>$snap]);
             out(['ok'=>true, 'version'=>$b['version']]);
         }
     }

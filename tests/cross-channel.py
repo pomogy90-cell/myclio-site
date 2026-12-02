@@ -189,6 +189,71 @@ ka_create($o,['login'=>'other-fixture','password'=>getenv('FIX_OTHER'),'name'=>'
         assert confirmed["id"] not in {x["id"] for x in manage("state",other)["items"]}
         assert manage("save",owner,dict(nolead,source_lead=first,start="17:00",end="18:30"))["item"]["id"]==confirmed["id"]
         print("PASS 8 distinct simultaneous requests at occupied time; all retained, management-only, confirmation assigns one actual interval and seven remain pending",flush=True)
+        assert confirmed["confirmation"]["requested_time"]=="15:30" and confirmed["confirmation"]["by"]=="Тест Админ"
+        assert lead_ids(owner,True)[first]["booking_id"]==confirmed["id"]
+        assert lead_ids(admin,True)[first]["booking_state"]=="confirmed"
+        before=leadfile.read_bytes()
+        # Same request confirmed by two management accounts at competing intervals.
+        second=accepted[1]["id"]
+        def confirm_race(i):
+            return manage("save",owner if i%2 else admin,dict(nolead,source_lead=second,start="10:00" if i%2 else "19:00",end="10:30" if i%2 else "19:30"))["item"]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            results=list(pool.map(confirm_race,range(8)))
+        assert len({x["id"] for x in results})==1
+        assert len({x["start"] for x in results})==1
+        linked=results[0]
+        assert linked["source_lead"]==second
+        hist=lambda:[json.loads(l) for l in (data/"manage-history.jsonl").read_text().splitlines()]
+        assert len([e for e in hist() if e.get("event_key")=="lead-confirmation:"+second])==1
+        assert leadfile.read_bytes()==before
+        print("PASS concurrent confirmations across owner and administrator create exactly one linked booking and one audit event",flush=True)
+        # Cancel/reopen and delete preserve original association. A retry cannot
+        # recreate the deleted calendar entry or overwrite a different client.
+        manage("save",owner,dict(nolead,id=linked["id"],source_lead=first,client=linked["client"],phone=linked["phone"],start=linked["start"],end=linked["end"],state="canceled"))
+        assert lead_ids(owner,True)[second]["booking_state"]=="canceled"
+        manage("save",admin,dict(nolead,id=linked["id"],client=linked["client"],phone=linked["phone"],start=linked["start"],end=linked["end"]))
+        assert lead_ids(owner,True)[second]["booking_state"]=="confirmed"
+        manage("delete",owner,{"id":linked["id"]})
+        assert lead_ids(owner,True)[second]["booking_state"]=="deleted"
+        assert lead_ids(owner,True)[second]["booking_id"]==linked["id"]
+        manage("save",owner,dict(nolead,source_lead=second,start="19:00",end="19:30"),expect=409)
+        assert leadfile.read_bytes()==before
+        print("PASS cancellation, reopening, deletion and stale retries retain source identity; deleted booking cannot be recreated",flush=True)
+        # Actual interrupted status/event storage, not mocked response. Restore
+        # the synthetic fixture after confirmation, then recover via state poll.
+        third=accepted[2]["id"];mapfile=data/"manage-leads.json";eventfile=data/"manage-events.json"
+        prior_map=mapfile.read_bytes();prior_event=eventfile.read_bytes()
+        # A directory target blocks atomic status rename while raw status reads
+        # would fail, so test event outage separately from projection recovery.
+        eventfile.write_text("{invalid")
+        deferred=manage("save",admin,dict(nolead,source_lead=third,start="19:30",end="20:00"))["item"]
+        assert deferred["source_lead"]==third and deferred.get("confirmation_event")
+        assert not [e for e in hist() if e.get("event_key")=="lead-confirmation:"+third]
+        # Simulate loss of the derived status checkpoint after a committed booking.
+        mapfile.write_bytes(prior_map)
+        assert third in lead_ids(owner,True) and third not in lead_ids(admin)
+        assert third in panel("/admin/index.php?p=leads")
+        eventfile.write_bytes(prior_event)
+        manage("state",owner)
+        assert len([e for e in hist() if e.get("event_key")=="lead-confirmation:"+third])==1
+        assert manage("save",owner,dict(nolead,source_lead=third,start="19:30",end="20:00"))["item"]["id"]==deferred["id"]
+        assert len([e for e in hist() if e.get("event_key")=="lead-confirmation:"+third])==1
+        assert leadfile.read_bytes()==before
+        print("PASS committed booking survives missing status checkpoint and event outage; later poll restores event exactly once",flush=True)
+        # Recover a history append that completed before the ring update.
+        oldring=eventfile.read_bytes()
+        fourth=accepted[3]["id"]
+        fourth_booking=manage("save",owner,dict(nolead,source_lead=fourth,start="20:00",end="20:30"))["item"]
+        bkfile=data/"bookings.json";bdata=json.loads(bkfile.read_text())
+        e=next(e for e in hist() if e.get("event_key")=="lead-confirmation:"+fourth)
+        for row in bdata["items"]:
+            if row["id"]==fourth_booking["id"]:row["confirmation_event"]={k:v for k,v in e.items() if k!="seq"}
+        bkfile.write_text(json.dumps(bdata));eventfile.write_bytes(oldring)
+        manage("state",owner)
+        assert len([x for x in hist() if x.get("event_key")==e["event_key"]])==1
+        assert json.loads(eventfile.read_text())["seq"]>=e["seq"]
+        assert not any("confirmation_event" in row for row in json.loads(bkfile.read_text())["items"])
+        print("PASS recovery after history append but before ring checkpoint does not duplicate event and repairs sequence",flush=True)
         bookfile=data/"bookings.json";saved=bookfile.read_bytes()
         bookfile.write_text("{invalid")
         manage("save",owner,dict(nolead,start="18:00",end="19:00"),expect=503)

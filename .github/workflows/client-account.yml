@@ -25,3 +25,24 @@ jobs:
           python3 -m playwright install --with-deps chromium
       - name: Integrated navigation browser test
         run: python3 tests/client-account-browser.py
+      - name: Package exact deployment files
+        run: |
+          mkdir -p deploy/account deploy/api
+          cp index.html deploy/index.html
+          cp account/index.html account/site-account.js deploy/account/
+          cp api/client-account.php deploy/api/
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+          files=['index.html','account/index.html','account/site-account.js','api/client-account.php']
+          with zipfile.ZipFile('Klio-Client-Account-Timeweb.zip','w',zipfile.ZIP_DEFLATED) as z:
+              for f in files:
+                  assert Path('deploy',f).read_bytes()==Path(f).read_bytes()
+                  z.write(Path('deploy',f),f)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Klio-Client-Account-Timeweb
+          path: Klio-Client-Account-Timeweb.zip
+          if-no-files-found: error
+          retention-days: 14

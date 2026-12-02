@@ -40,6 +40,10 @@
     document.addEventListener('click',()=>schedule());
     window.addEventListener('hashchange',()=>schedule(true));
     window.addEventListener('focus',()=>schedule(true));
+    window.addEventListener('klio-client-session-changed',()=>{
+      for(const slot of slots.values()){slot.epoch++;slot.last='';slot.box.style.display='none';}
+      schedule(true);
+    });
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)schedule(true);});
     setInterval(()=>{if(!document.hidden)schedule(true);},15000);
     schedule(true);

@@ -80,5 +80,19 @@ with tempfile.TemporaryDirectory(prefix='klio-loyalty-') as tmp:
         assert any(x['effective_status']=='used' for x in pr['coupons'])
         assert wallet.read_bytes()==before
         print('PASS used coupon survives repeat save and deleted booking; profile projects consumed status; original wallet unchanged',flush=True)
+        # A coupon issued after an already agreed full-price appointment must not
+        # automatically reduce the price on a later ordinary edit or payment.
+        with sqlite3.connect(wallet) as d:
+            d.execute("DELETE FROM client_gift_coupons WHERE client_id=?",(other,))
+        future=lead(3,ocookie)
+        assert future['loyalty'] is None
+        full=save(future['id'],start='15:00',end='16:00',price=3500)['item']
+        assert not full.get('loyalty') and full['price']==3500
+        with sqlite3.connect(wallet) as d:
+            d.execute("INSERT INTO client_gift_coupons VALUES(?,?,?,?,?,?,?,?)",('christmas-2026',other,'pedicure','Скидка 10%','private-b-new',1,'2099-01-01','active'))
+        edit=save(id=full['id'],start='15:00',end='16:00',client='Клиент Б',phone='79000000002',comment='Уточнение',price=3500)['item']
+        assert not edit.get('loyalty') and edit['price']==3500 and state(ocookie)=='active'
+        assert quote(ocookie)['total']==3150
+        print('PASS new coupon cannot silently attach retroactively to a previously confirmed full-price appointment',flush=True)
     finally:
         os.killpg(server.pid,signal.SIGTERM);server.wait(timeout=5)

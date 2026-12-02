@@ -89,6 +89,8 @@ function klio_loy_apply($book,$it,$old,$source,$allowFull=false){
         if($prev){$prev['status']='released';$it['loyalty']=$prev;}
         return $it;
     }
+    // Never attach a newly earned benefit retroactively to an existing full-price visit.
+    if($old!==null&&!is_array($prev))return $it;
     $cid=$it['client_id']??null;if(!$cid)return $it;
     $services=$it['services']??[$it['service']??''];
     if(is_array($prev)&&($prev['status']??'')==='reserved'){

@@ -20,6 +20,10 @@ edit('account/site-account-christmas-v41.js',[
 ("prizes.find(x=>x.service===id).title","allPrizes.find(x=>x.service===id).title"),
 ("c.status==='active'?'Не использован':esc(c.status||'Сохранён')","c.status==='active'?'Не использован':c.status==='reserved'?'Закреплён за записью':esc(c.status||'Сохранён')"),
 ("if(giftOwner===owner&&giftState)return;",""),
+("giftState=j;giftError='';if(tab==='subscription'||tab==='home')dashboard();","const changed=JSON.stringify(giftState)!==JSON.stringify(j)||!!giftError;giftState=j;giftError='';if(changed&&(tab==='subscription'||tab==='home'))dashboard();"),
+("autoValues.clear();}","autoValues.clear();window.dispatchEvent(new Event('klio-client-session-changed'));}"),
+("bookingProfile={id:client.id,name:client.name,phone:client.phone};fillBooking();","bookingProfile={id:client.id,name:client.name,phone:client.phone};fillBooking();window.dispatchEvent(new Event('klio-client-session-changed'));"),
+("document.addEventListener('visibilitychange',async()=>{if(!demo&&me&&!document.hidden)","setInterval(()=>{if(!demo&&me&&!document.hidden&&location.hash==='#page-account'&&tab==='subscription'&&!$('#giftDialog'))loadGifts();},15000);\ndocument.addEventListener('visibilitychange',async()=>{if(!demo&&me&&!document.hidden)"),
 ])
 p=root/'index.html';s=p.read_text()
 if '/account/loyalty-preview.js' not in s:

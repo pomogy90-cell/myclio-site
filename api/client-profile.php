@@ -24,8 +24,9 @@ function klio_cp_account($id){
         if(!$table){$result['coupon_status']='not_initialized';return $result;}
         $q=$d->prepare('SELECT campaign,service,title,created_at,expires,status FROM client_gift_coupons WHERE client_id=? ORDER BY created_at DESC,service');$q->execute([$id]);
         $today=(new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow')))->format('Y-m-d');
+        $book=klio_av_book(__DIR__.'/data');
         foreach($q->fetchAll() as $c){
-            $c['effective_status']=klio_loy_effective(klio_av_book(__DIR__.'/data'),$id,$c['campaign'],$c);
+            $c['effective_status']=klio_loy_effective($book,$id,$c['campaign'],$c);
             $c['test_campaign']=$c['campaign']==='christmas-2026';
             $result['coupons'][]=$c;
         }

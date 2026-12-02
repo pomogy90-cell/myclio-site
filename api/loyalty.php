@@ -5,8 +5,9 @@ if(realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__){http_response_code(403)
 require_once __DIR__.'/master-catalog.php';
 require_once __DIR__.'/booking-availability.php';
 function klio_loy_enabled(){
+    if(getenv('KLIO_LOYALTY_TEST')!=='1')return false;
     return in_array(strtolower($_SERVER['HTTP_HOST']??''),['ca904736.tw1.ru','test.ca904736.tw1.ru'],true)||
-        (PHP_SAPI==='cli-server'&&getenv('KLIO_LOYALTY_TEST')==='1'&&preg_match('/^(127\.0\.0\.1|localhost)(:[0-9]+)?$/D',$_SERVER['HTTP_HOST']??''));
+        (PHP_SAPI==='cli-server'&&preg_match('/^(127\.0\.0\.1|localhost)(:[0-9]+)?$/D',$_SERVER['HTTP_HOST']??''));
 }
 function klio_loy_key($cid,$campaign,$service){return hash('sha256',$cid.'|'.$campaign.'|'.$service);}
 function klio_loy_today(){return (new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow')))->format('Y-m-d');}
@@ -81,6 +82,7 @@ function klio_loy_apply($book,$it,$old,$source,$allowFull=false){
     if(is_array($prev)&&($prev['status']??'')==='used'){
         if(($it['dir']??'')!==($old['dir']??'')||($it['services']??[])!==($old['services']??[])||
            !klio_loy_closed($it))throw new DomainException('Купон уже использован. Изменение закрытой услуги требует отдельной корректировки владельцем.');
+        if(isset($it['amount'])&&(int)$it['amount']>$prev['total'])throw new DomainException('Полученная сумма выше стоимости со скидкой.');
         $it['loyalty']=$prev;$it['price']=$prev['total'];return $it;
     }
     if(!empty($it['state'])){
@@ -100,7 +102,13 @@ function klio_loy_apply($book,$it,$old,$source,$allowFull=false){
             if((!$quote||($quote['key']??null)!==($promised['key']??null)||($quote['total']??null)!==($promised['total']??null))&&!$allowFull)
                 throw new DomainException('Предварительная скидка изменилась или уже занята. Согласуйте новую стоимость с клиентом.');
         }
-        if(!$quote||($quote['status']??'')!=='quoted')return $it;
+        if(!$quote||($quote['status']??'')!=='quoted'){
+            if($allowFull&&in_array($promised['status']??'',['quoted','released'],true)){
+                $sum=0;foreach($services as $s){$p=klio_loy_price($it['dir'],$s);if($p===null){$sum=null;break;}$sum+=$p;}
+                $it['price']=$sum;unset($it['loyalty']);
+            }
+            return $it;
+        }
     }
     if(isset($it['amount'])&&(int)$it['amount']>$quote['total'])throw new DomainException('Полученная сумма выше стоимости со скидкой.');
     $quote['status']=klio_loy_closed($it)?'used':'reserved';

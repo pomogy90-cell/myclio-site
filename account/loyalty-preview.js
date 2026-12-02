@@ -9,14 +9,15 @@
     el.parentNode.insertBefore(box,el.nextSibling);slots.set(el,{box,get,last:'',epoch:0});
   }
   async function refresh(force=false){
-    for(const slot of slots.values()){
+    for(const [el,slot] of slots.entries()){
+      if(!el.getClientRects().length){slot.epoch++;slot.last='';slot.box.style.display='none';continue;}
       let fields;try{fields=slot.get()}catch(e){continue;}
       if(!fields||!fields.direction||!fields.service){slot.epoch++;slot.last='';slot.box.hidden=true;slot.box.style.display='none';continue;}
       const key=JSON.stringify(fields);if(!force&&key===slot.last)continue;slot.last=key;
       const epoch=++slot.epoch;slot.box.style.display='none';
       try{
         const res=await fetch('/api/loyalty-quote.php',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:key});
-        const j=await res.json();if(epoch!==slot.epoch)return;
+        const j=await res.json();if(epoch!==slot.epoch)continue;
         if(!res.ok){slot.last='';continue;}
         const q=j.quote;if(!q)continue;
         slot.box.textContent=q.total==null?q.title+' · условия уточнит администратор':q.title+': '+money(q.base)+' − '+money(q.discount)+' = '+money(q.total)+' · предварительно, до подтверждения';

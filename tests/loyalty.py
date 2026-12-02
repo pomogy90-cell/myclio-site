@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory(prefix='klio-loyalty-') as tmp:
         day=(datetime.date.today()+datetime.timedelta(days=2)).isoformat()
         def quote(c=cookie,dir=direction,svc=service):
             return req('/api/loyalty-quote.php',{'direction':dir,'service':svc,'date':day,'client_id':other},c=c)['quote']
-        def state(c=cookie):return req('/api/loyalty-quote.php',{'action':'wallet'},c=c)['coupons'][0]['status']
+        def state(c=cookie):return next(x['status'] for x in req('/api/loyalty-quote.php',{'action':'wallet'},c=c)['coupons'] if x['service']=='pedicure')
         def lead(i,c=cookie):
             return req('/api/lead.php',{'schema_version':1,'source':'site','request_id':'loyalty-request-'+str(i).zfill(5),'booking':{'name':'Подмена','phone':'79000000002','direction':direction,'service':service,'master_id':'master','master_name':master,'date':day,'time':'10:00'}},c=c)
         def save(lid='',id='',start='10:00',end='11:00',expect=200,**kw):
@@ -50,9 +50,6 @@ with tempfile.TemporaryDirectory(prefix='klio-loyalty-') as tmp:
         print('PASS authenticated server quote, exact category and fixed price; no guest, expired or other account benefit',flush=True)
         a,b=lead(1),lead(2);assert a['loyalty']['total']==b['loyalty']['total']==2800 and state()=='active'
         print('PASS multiple pending requests display discount without reserving it',flush=True)
-        def race(pair):
-            x,st,en=pair
-            return save(x['id'],start=st,end=en,expect=200 if False else 200)
         # Run simultaneous confirmations; the loser receives conflict, not a second reservation.
         def confirm(pair):
             x,st,en=pair

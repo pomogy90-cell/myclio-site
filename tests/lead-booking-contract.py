@@ -2,7 +2,7 @@ import datetime,hashlib,json,os,pathlib,shutil,socket,sqlite3,subprocess,tempfil
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory(prefix='klio-booking-contract-') as tmp:
     site=pathlib.Path(tmp)/'public_html';api=site/'api';api.mkdir(parents=True)
-    for f in ['lead.php','lead-contract.php','booking-availability.php','client-lead-identity.php','master-catalog.php','event-log.php','fcm-push.php','access.php','push-routing.php']:
+    for f in ['lead.php','loyalty.php','lead-contract.php','booking-availability.php','client-lead-identity.php','master-catalog.php','event-log.php','fcm-push.php','access.php','push-routing.php']:
         shutil.copy(ROOT/'api'/f,api/f)
     data=api/'data';data.mkdir()
     (api/'content.json').write_text(json.dumps({'prices':[{'cat':'Маникюр','rows':[['Маникюр тест','1000']]}]},ensure_ascii=False))

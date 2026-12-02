@@ -9,7 +9,7 @@ function ca_out(array $body,int $status=200):never{http_response_code($status);e
 function ca_fail(string $message,int $status):never{ca_out(['error'=>$message],$status);}
 if(($_SERVER['REQUEST_METHOD']??'')!=='POST')ca_fail('Метод недоступен.',405);
 if(!str_starts_with(strtolower($_SERVER['CONTENT_TYPE']??''),'application/json'))ca_fail('Неверный формат запроса.',415);
-if(($_SERVER['HTTP_SEC_FETCH_SITE']??'same-origin')==='cross-site')ca_fail('Запрос недоступен.',403);
+if(in_array($_SERVER['HTTP_SEC_FETCH_SITE']??'same-origin',['cross-site','same-site'],true))ca_fail('Запрос недоступен.',403);
 $origin=$_SERVER['HTTP_ORIGIN']??'';
 if($origin!==''){
     $host=$_SERVER['HTTP_HOST']??'';
@@ -47,6 +47,17 @@ function ca_db():PDO{
     CREATE TABLE IF NOT EXISTS challenges(id TEXT PRIMARY KEY,phone TEXT NOT NULL,ip TEXT NOT NULL,code_hash TEXT NOT NULL,created INTEGER NOT NULL,expires INTEGER NOT NULL,tries INTEGER NOT NULL DEFAULT 0,used INTEGER NOT NULL DEFAULT 0);
     CREATE INDEX IF NOT EXISTS challenge_phone ON challenges(phone,created);CREATE INDEX IF NOT EXISTS challenge_ip ON challenges(ip,created);
     CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,client_id TEXT NOT NULL REFERENCES clients(id),expires INTEGER NOT NULL);');
+    // Non-destructive schema migration for the isolated account database only.
+    $cols=array_column($d->query('PRAGMA table_info(clients)')->fetchAll(),'name');
+    if(!in_array('birthday',$cols,true)||!in_array('reminders',$cols,true)){
+        $d->exec('BEGIN IMMEDIATE');
+        try{
+            $cols=array_column($d->query('PRAGMA table_info(clients)')->fetchAll(),'name');
+            if(!in_array('birthday',$cols,true))$d->exec("ALTER TABLE clients ADD COLUMN birthday TEXT NOT NULL DEFAULT ''");
+            if(!in_array('reminders',$cols,true))$d->exec('ALTER TABLE clients ADD COLUMN reminders INTEGER NOT NULL DEFAULT 0');
+            $d->exec('COMMIT');
+        }catch(Throwable $e){$d->exec('ROLLBACK');throw $e;}
+    }
     return $d;
 }
 function ca_query(PDO $d,string $sql,array $params=[]):PDOStatement{$s=$d->prepare($sql);$s->execute($params);return $s;}
@@ -57,7 +68,7 @@ function ca_session(PDO $d):array{
     if(!$c)ca_fail('Войдите в личный кабинет.',401);
     return $c;
 }
-function ca_public(array $c):array{return ['id'=>$c['id'],'phone'=>'+'.$c['phone'],'name'=>$c['name']];}
+function ca_public(array $c):array{return ['id'=>$c['id'],'phone'=>'+'.$c['phone'],'name'=>$c['name'],'birthday'=>$c['birthday']??'','reminders'=>(bool)($c['reminders']??false)];}
 function ca_cookie(string $token,int $expires):void{
     // Production HTTPS only; CLI regression uses the loopback PHP server.
     $secure=!(PHP_SAPI==='cli-server'&&getenv('KLIO_CLIENT_TEST')==='1');
@@ -132,6 +143,15 @@ try{
     }
     if($action==='me')ca_out(['client'=>ca_public($c),'visits'=>$c['consent_at']?ca_visits($c):[]]);
     if(!$c['consent_at']||$c['name']==='')ca_fail('Завершите регистрацию.',403);
-    if($action==='update_profile'){ca_query($d,'UPDATE clients SET name=? WHERE id=?',[ca_name($b['name']??null),$c['id']]);ca_out(['ok'=>true]);}
+    if($action==='update_profile'){
+        $birthday=$b['birthday']??($c['birthday']??'');$reminders=$b['reminders']??(bool)($c['reminders']??false);
+        if(!is_string($birthday)||!is_bool($reminders))ca_fail('Проверьте данные профиля.',422);
+        if($birthday!==''){
+            $date=DateTimeImmutable::createFromFormat('!Y-m-d',$birthday);
+            if(!$date||$date->format('Y-m-d')!==$birthday||$birthday<'1900-01-01'||$birthday>date('Y-m-d'))ca_fail('Проверьте дату рождения.',422);
+        }
+        ca_query($d,'UPDATE clients SET name=?,birthday=?,reminders=? WHERE id=?',[ca_name($b['name']??null),$birthday,(int)$reminders,$c['id']]);
+        ca_out(['ok'=>true,'client'=>ca_public(ca_query($d,'SELECT * FROM clients WHERE id=?',[$c['id']])->fetch())]);
+    }
     ca_fail('Действие недоступно.',404);
 }catch(Throwable $e){error_log('KLIO client account: internal failure');ca_fail('Сервис временно недоступен.',503);}

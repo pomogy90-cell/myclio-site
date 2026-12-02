@@ -41,13 +41,15 @@ with tempfile.TemporaryDirectory(prefix="klio-client-") as tmp:
         assert [x["id"] for x in state["visits"]]==["mine"]
         assert "reward" not in state["visits"][0] and "comment" not in state["visits"][0]
         print("PASS verified phone, one-time challenge, consent, private own bookings",flush=True)
-        call(a,"update_profile",name="Новое имя")
+        call(a,"update_profile",422,name="Новое имя",birthday="2025-02-31",reminders=True)
+        updated=call(a,"update_profile",name="Новое имя",birthday="1990-05-12",reminders=True)["client"]
+        assert updated["birthday"]=="1990-05-12" and updated["reminders"] is True
         # Expire the resend cooldown only inside the isolated fixture.
         import sqlite3
         with sqlite3.connect(private/"clients.sqlite") as db:db.execute("UPDATE challenges SET created=0")
         ch2=call(b,"request_code",phone="89000000001")
         c2=call(b,"verify_code",challenge=ch2["challenge"],code=(private/"fixture-code").read_text())["client"]
-        assert c2["id"]==c["id"] and c2["name"]=="Новое имя"
+        assert c2["id"]==c["id"] and c2["name"]=="Новое имя" and c2["birthday"]=="1990-05-12" and c2["reminders"] is True
         assert call(b,"me")["visits"]==state["visits"]
         print("PASS independent browser sessions share the same client identity, profile and visits",flush=True)
         call(a,"logout");call(a,"me",401);assert call(b,"me")["client"]["id"]==c["id"]

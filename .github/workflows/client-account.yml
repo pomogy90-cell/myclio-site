@@ -9,6 +9,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
       - name: PHP runtime
         run: |
           if ! php -r 'exit(extension_loaded("pdo_sqlite") && extension_loaded("mbstring") ? 0 : 1);'; then
@@ -24,5 +26,24 @@ jobs:
           pathlib.Path('/tmp/klio-account.js').write_text(re.search(r'<script>(.*?)</script>',p,re.S).group(1))
           PY
           node --check /tmp/klio-account.js
+          git show 02636e941ec1de9bef398cc9198bb3732c56a9ce:index.html > /tmp/original-site.html
+          python3 - <<'PY'
+          from pathlib import Path
+          a=Path('/tmp/original-site.html').read_bytes()
+          b=Path('index.html').read_bytes()
+          link=b'<a href="/account/" aria-label="' + 'Личный кабинет клиента'.encode() + b'">' + 'Личный кабинет'.encode() + b'</a>'
+          assert b.count(link)==1 and b.replace(link,b'',1)==a
+          print('PASS existing website differs by one account navigation link only')
+          PY
       - name: Isolated account and synchronization tests
         run: python3 tests/client-account.py
+      - name: Prepare standalone preview
+        run: |
+          mkdir -p preview
+          cp account/index.html preview/Klio-Client-Account.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Klio-Client-Account-Preview
+          path: preview/
+          if-no-files-found: error
+          retention-days: 14

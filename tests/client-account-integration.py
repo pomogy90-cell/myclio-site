@@ -5,7 +5,7 @@ site = Path("index.html").read_text()
 changes = [
  ('<a href="#page-account" aria-label="Личный кабинет клиента">Личный кабинет</a>', ''),
  ('<div class="page" id="page-account"><div id="klio-client-account"><noscript>Для личного кабинета включите JavaScript.</noscript></div></div> ', ''),
- (",'page-account'];",'];'),
+ (",'page-account'];","];"),
  ('<script src="/account/site-account.js?v=20261202"></script>\n','')
 ]
 for new, old in changes:

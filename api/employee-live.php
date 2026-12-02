@@ -10,7 +10,8 @@ function emp_profile($me){
 function emp_own($it,$me){return !empty($me['master_id'])&&($it['spec_id']??'')===$me['master_id']&&empty($it['deleted']);}
 function emp_items($me,$b){
     $out=[];foreach($b['items'] as $it)if(emp_own($it,$me)){
-        $row=array_intersect_key($it,array_flip(['id','v','date','start','end','client','phone','dir','service','services','spec','spec_id','comment','done','amount','pay','reward','state','price','history']));
+        $row=array_intersect_key($it,array_flip(['id','v','date','start','end','client','phone','dir','service','services','spec','spec_id','comment','done','amount','pay','reward','state','price','history','loyalty']));
+        if(isset($row['loyalty']))$row['loyalty']=klio_loy_display($row['loyalty']);
         $out[]=pub_item($row,time());
     }return $out;
 }

@@ -99,10 +99,13 @@ $rec = [
     'ip' => $ip,
 ];
 
+require_once __DIR__.'/loyalty.php';
+try{$rec['loyalty']=klio_loy_quote(klio_av_book($dir),$clientId,$dirName,[$serviceName],$rec['booking']['requested_date']);}
+catch(Throwable $e){$rec['loyalty']=null; $rec['loyalty_unavailable']=true;}
 $rec['request_hash']=klio_booking_fingerprint($clean,$rec['booking']);
 $stored=klio_booking_store($dir,$log,$rec);
 if(isset($stored['error']))rej($stored['status'],$stored['error']);
-if($stored['replayed'])klio_booking_accept($stored['id'],true);
+if($stored['replayed'])klio_booking_accept($stored['id'],true,$stored['loyalty']??null);
 
 /* журнал «История действий» + лента событий для уведомлений (общий с manage.php формат) */
 $wd = ''; $wt = '';
@@ -140,4 +143,4 @@ $body .= "\n—\nВсе заявки хранятся на хостинге: api
 $headers = "From: сайт КЛИО <noreply@myclio.ru>\r\nContent-Type: text/plain; charset=utf-8\r\n";
 /* Mail disabled on staging. */
 
-klio_booking_accept($id);
+klio_booking_accept($id,false,$rec['loyalty']);

@@ -47,8 +47,8 @@ function klio_booking_detail($clean,$masterId){
             'requested_date'=>klio_booking_text($clean['Желаемая дата']??$clean['Дата']??''),
             'requested_time'=>klio_booking_text($clean['Желаемое время']??$clean['Время']??'')];
 }
-function klio_booking_accept($id,$replayed=false){
-    echo json_encode(['status'=>'accepted','id'=>$id,'booking_state'=>'pending_confirmation','callback_minutes'=>20,'callback_during_working_hours'=>true,'replayed'=>$replayed],JSON_UNESCAPED_UNICODE);exit;
+function klio_booking_accept($id,$replayed=false,$loyalty=null){
+    echo json_encode(['status'=>'accepted','id'=>$id,'booking_state'=>'pending_confirmation','callback_minutes'=>20,'callback_during_working_hours'=>true,'replayed'=>$replayed,'loyalty'=>klio_loy_display($loyalty)],JSON_UNESCAPED_UNICODE);exit;
 }
 function klio_booking_scope($clientId,$phone,$ip){
     return $clientId!==null?'client:'.$clientId:'guest:'.hash('sha256',$phone.'|'.$ip);
@@ -69,7 +69,7 @@ function klio_booking_store($dir,$log,$rec){
         if(!$lock)throw new RuntimeException('Lead lock unavailable');
         if(!flock($lock,LOCK_EX))throw new RuntimeException('Lead lock unavailable');
         $now=$rec['ts'];$scope=$rec['request_scope'];$key=$rec['request_id'];$hash=$rec['request_hash'];
-        $recentIp=0;$recentScope=0;$replay=null;$conflict=false;
+        $recentIp=0;$recentScope=0;$replay=null;$replayLoyalty=null;$conflict=false;
         if(is_file($log)){
             $fp=fopen($log,'rb');if(!$fp)throw new RuntimeException('Cannot read leads');
             while(($line=fgets($fp))!==false){
@@ -78,13 +78,13 @@ function klio_booking_store($dir,$log,$rec){
                 if($age<60){if(($j['ip']??'')===$rec['ip'])$recentIp++;if(($j['request_scope']??null)===$scope)$recentScope++;}
                 if(($j['request_scope']??null)!==$scope||!is_string($j['id']??null))continue;
                 if($key!==null&&($j['request_id']??null)===$key){
-                    if(($j['request_hash']??null)===$hash)$replay=$j['id'];else $conflict=true;
-                }elseif($key===null&&$age<60&&($j['request_hash']??null)===$hash)$replay=$j['id'];
+                    if(($j['request_hash']??null)===$hash){$replay=$j['id'];$replayLoyalty=$j['loyalty']??null;}else $conflict=true;
+                }elseif($key===null&&$age<60&&($j['request_hash']??null)===$hash){$replay=$j['id'];$replayLoyalty=$j['loyalty']??null;}
             }
             fclose($fp);$fp=null;
         }
         if($conflict)$out=['error'=>'request_id_conflict','status'=>409];
-        elseif($replay!==null)$out=['id'=>$replay,'replayed'=>true];
+        elseif($replay!==null)$out=['id'=>$replay,'replayed'=>true,'loyalty'=>$replayLoyalty];
         elseif($recentIp>=120||$recentScope>=30)$out=['error'=>'rate_limit','status'=>429];
         else{
             // A request is a wish, not a hold. Even an occupied time can be requested.

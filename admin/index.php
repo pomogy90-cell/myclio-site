@@ -7,6 +7,7 @@ define('KLIO_ACCESS',true);require_once dirname(__DIR__).'/api/access.php';
 $API_DIR  = dirname(__DIR__) . '/api';
 require_once $API_DIR.'/lead-status.php';
 require_once $API_DIR.'/event-log.php';
+require_once $API_DIR.'/loyalty.php';
 $F_ADMIN  = $DATA_DIR . '/admin.json';
 $F_LEADS  = $DATA_DIR . '/leads.jsonl';
 $F_STATUS = $DATA_DIR . '/status.json';
@@ -595,6 +596,11 @@ if ($page === 'leads') {
              '<span class="badge b-' . e($st) . '">' . e($label) . '</span></div>',
              '<div class="dt">' . e($l['date'] ?? '') . ' · ' . e($l['type'] ?? 'заявка') . ' · ' . e($l['page'] === 'app' ? 'приложение' : 'сайт') . '</div>';
         if ($det) echo '<div class="det">' . implode('<br>', $det) . '</div>';
+        $loy=klio_loy_display($linked['loyalty']??$l['loyalty']??null);
+        if($loy){echo '<div class="det" data-loyalty><b>'.e($loy['title']).'</b>';
+            if(isset($loy['total']))echo ' · '.e($loy['base']).' ₽ − '.e($loy['discount']).' ₽ = <b>'.e($loy['total']).' ₽</b>';
+            echo '<br>'.e(['quoted'=>'Предварительная скидка, не резерв','reserved'=>'Купон закреплён','used'=>'Купон использован','released'=>'Купон освобождён','manual'=>'Условия уточняет администратор'][$loy['status']]??'').' · тестовая акция</div>';
+        }
         if (!empty($l['utm'])) {
             $u = [];
             foreach ($l['utm'] as $k => $v) $u[] = e($k) . '=' . e($v);
@@ -971,7 +977,7 @@ if ($page === 'salon' || $page === 'specialists') {
          '<link rel="stylesheet" href="/manage/finance.css?v=1">',
          '<link rel="stylesheet" href="/app/profile.css"><script src="/app/photo.js"></script>',
          '<script src="/manage/finance.js?v=2"></script>',
-         '<script src="/manage/manage.js?v=18.5.1-panel"></script>',
+         '<script src="/manage/manage.js?v=18.5.2-panel"></script>',
          '<link rel="stylesheet" href="/comms/comms.css?v=2">',
          '<script defer src="/comms/comms.js?v=2"></script>';
 }

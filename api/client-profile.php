@@ -2,6 +2,7 @@
 /* Management-only, read-only customer projection. Never match by phone/name. */
 if(!defined('KLIO_ACCESS')){http_response_code(403);exit;}
 require_once __DIR__.'/lead-status.php';
+require_once __DIR__.'/loyalty.php';
 function klio_cp_id($v){return is_string($v)&&preg_match('/^[a-f0-9]{32}$/D',$v)?$v:null;}
 function klio_cp_ref($kind,$id){
     return in_array($kind,['lead','booking'],true)&&is_string($id)&&preg_match('/^[A-Za-z0-9_-]{1,100}$/D',$id);
@@ -24,7 +25,7 @@ function klio_cp_account($id){
         $q=$d->prepare('SELECT campaign,service,title,created_at,expires,status FROM client_gift_coupons WHERE client_id=? ORDER BY created_at DESC,service');$q->execute([$id]);
         $today=(new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow')))->format('Y-m-d');
         foreach($q->fetchAll() as $c){
-            $c['effective_status']=$c['status']==='active'&&$c['expires']<$today?'expired':$c['status'];
+            $c['effective_status']=klio_loy_effective(klio_av_book(__DIR__.'/data'),$id,$c['campaign'],$c);
             $c['test_campaign']=$c['campaign']==='christmas-2026';
             $result['coupons'][]=$c;
         }

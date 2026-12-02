@@ -1,0 +1,36 @@
+name: CLIO step 5.2 loyalty
+on:
+  push:
+    branches: [feature/v18-step5-2-loyalty]
+permissions:
+  contents: read
+jobs:
+  availability:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: PHP runtime
+        run: |
+          if ! php -r 'exit(extension_loaded("pdo_sqlite") && extension_loaded("mbstring") ? 0 : 1);'; then
+            sudo apt-get update
+            sudo apt-get install -y php-cli php-sqlite3 php-mbstring
+          fi
+      - name: PHP syntax
+        run: |
+          for f in api/booking-availability.php api/availability.php api/manage.php api/employee-live.php api/lead-contract.php api/lead.php api/lead-status.php api/crm-link.php api/event-log.php api/push-routing.php api/loyalty.php api/loyalty-quote.php api/client-profile.php admin/client-profile.php api/access.php admin/index.php; do php -l "$f" || exit 1; done
+      - name: Management JavaScript syntax
+        run: node --check manage/manage.js && node --check admin/lead-live.js && node --check account/loyalty-preview.js
+      - name: Step 1 regression
+        run: python3 tests/lead-client-identity.py
+      - name: Step 2 regression
+        run: python3 tests/lead-booking-contract.py
+      - name: Cross-channel and CRM recovery integration tests
+        run: python3 tests/cross-channel.py
+      - name: Install browser runner
+        run: |
+          python3 -m pip install playwright==1.51.0
+          python3 -m playwright install --with-deps chromium
+      - name: Admin panel browser integration
+        run: python3 tests/admin-panel-live.py
+      - name: Coupon quote, reserve, release and consume HTTP integration
+        run: python3 tests/loyalty.py

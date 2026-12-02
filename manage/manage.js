@@ -1304,11 +1304,15 @@ function openCard(bid, soft, prefill){
     var dur = +$('mcDur').value || 60, dirCat = $('mcDir').value;
     var sum = 0, unknown = [];
     names.forEach(function(n){ var p = svcPrice(dirCat, n, dur); if (p == null) unknown.push(n); else sum += p; });
-    box.innerHTML = 'По прайсу: <b>' + rub(sum) + '</b>' +
+    var loy=it.loyalty||(prefill&&prefill.loyalty);
+    var apply=loy&&loy.total!=null&&loy.status!=='released'&&loy.status!=='manual'&&
+      (loy.service===names[0])&&(!loy.services||JSON.stringify(loy.services)===JSON.stringify(names));
+    var payable=apply?loy.total:sum;
+    box.innerHTML = (apply?'По прайсу: <s>'+rub(loy.base)+'</s> · '+esc(loy.title)+' · <b>'+rub(payable)+'</b>':'По прайсу: <b>' + rub(sum) + '</b>') +
       (unknown.length ? ' <span style="color:var(--mut)">+ «' + esc(unknown.join('», «')) + '» — нет цены в прайсе</span>' : '') +
       ' <button type="button" class="mng-btn sm" id="mcSvcToAmt" style="margin-left:auto">В «Получено»</button>';
     box.style.display = 'flex';
-    $('mcSvcToAmt').onclick = function(){ $('mcAmount').value = sum; updRest(); markDirty(); };
+    $('mcSvcToAmt').onclick = function(){ $('mcAmount').value = payable; updRest(); markDirty(); };
   }
   function fillServSelect(selEl, sel){
     var dirCat = $('mcDir').value, list;
@@ -1480,6 +1484,9 @@ function openCard(bid, soft, prefill){
     }).catch(function(e){
       $('mcSave').disabled = false;
       toast(e.msg || 'Не сохранилось');
+      if(e.msg&&e.msg.indexOf('Предварительная скидка изменилась')===0&&S.role!=='employee'){
+        askYes('Согласование стоимости','Согласовали с клиентом новую цену? Сервер повторно проверит купон.','Да, согласовали',function(){doSave(Object.assign({},extra||{},{loyalty_accept_full_price:true}));});
+      }
     });
   }
   $('mcSave').onclick = function(){ doSave(); };
@@ -1975,6 +1982,7 @@ function leadRowView(l){
   rows.push(['Желаемая дата', l.wdate || '—']);
   rows.push(['Желаемое время', l.wtime || '—']);
   rows.push(['Заявка поступила', l.date || '—']);
+  if(l.loyalty){rows.push(['Скидка',l.loyalty.title]);if(l.loyalty.total!=null)rows.push(['Предварительная стоимость',rub(l.loyalty.total)]);}
   var skip = {'Имя':1,'Телефон':1,'Услуга':1,'Направление':1,'Мастер':1,'Желаемая дата':1,'Желаемое время':1,'Дата':1,'Дата и время':1,'Желаемые дата и время':1};
   Object.keys(f).forEach(function(k){
     if (skip[k] || !f[k]) return;
@@ -2023,7 +2031,7 @@ function openLeadCard(l, readonly){
   };
   document.getElementById('mlBook').onclick = function(){
     /* предзаполняем запись: желаемые дата/время из заявки */
-    var fields=l.fields||{}; var requested=fields['Мастер']; var pre = {source_lead:l.id,date: todayStr(), client: l.name || '', phone: l.phone ? '+' + l.phone : '', service: leadSvc(l), dir:fields['Направление']||'', spec:requested==='Любой мастер'||requested==='Без мастера'?'':requested||''};
+    var fields=l.fields||{}; var requested=fields['Мастер']; var pre = {loyalty:l.loyalty,source_lead:l.id,date: todayStr(), client: l.name || '', phone: l.phone ? '+' + l.phone : '', service: leadSvc(l), dir:fields['Направление']||'', spec:requested==='Любой мастер'||requested==='Без мастера'?'':requested||''};
     var dt = Date.parse((l.wdate || '').replace(/(\d{2})\.(\d{2})\.(\d{4})/, '$2/$1/$3'));
     var iso = '';
     if (/^\d{4}-\d{2}-\d{2}$/.test(l.wdate || '')) iso = l.wdate;

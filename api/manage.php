@@ -37,6 +37,7 @@ require_once __DIR__.'/booking-availability.php';
 require_once __DIR__.'/lead-status.php';
 require_once __DIR__.'/event-log.php';
 require_once __DIR__.'/crm-link.php';
+require_once __DIR__.'/loyalty.php';
 
 /* ----- журнал «История действий»: только добавление, без API на изменение/удаление ----- */
 function hist_log($type, $obj, $oid, $title, $info, $user, $src, $extra = []){
@@ -78,7 +79,7 @@ function book_info($it){
 /* снимок записи для журнала (все поля, включая финансы) */
 function book_snap($it){
     $s = [];
-    foreach (['date','start','end','client','phone','dir','service','services','spec','spec_id','comment','done','amount','pay','reward','state','src','needinfo','price_src','price','source_lead','client_id'] as $k)
+    foreach (['date','start','end','client','phone','dir','service','services','spec','spec_id','comment','done','amount','pay','reward','state','src','needinfo','price_src','price','source_lead','client_id','loyalty'] as $k)
         $s[$k] = $it[$k] ?? null;
     return $s;
 }
@@ -370,7 +371,7 @@ function lead_row($j){
     }
     return ['id'=>$j['id'], 'ts'=>(int)($j['ts'] ?? 0), 'date'=>$j['date'] ?? '', 'name'=>$j['name'] ?? '', 'phone'=>$j['phone'] ?? '',
             'type'=>$j['type'] ?? '', 'page'=>$j['page'] ?? '', 'fields'=>$f, 'wdate'=>$wdate, 'wtime'=>$wtime, 'master_id'=>klio_lead_master_id($j),
-            'client_id'=>$j['client_id']??null,'source'=>$j['source']??(($j['page']??'')==='app'?'app':'site')];
+            'client_id'=>$j['client_id']??null,'source'=>$j['source']??(($j['page']??'')==='app'?'app':'site'),'loyalty'=>klio_loy_display($j['loyalty']??null)];
 }
 if ($action === 'leads') {
     $proc = klio_lead_statuses($DATA,book_load());
@@ -544,6 +545,7 @@ if ($action === 'save') {
     // Only management can confirm a public request; link exactly once under calendar lock.
     $sourceLead=$isNew?(string)($body['source_lead']??''):(string)($prev['source_lead']??'');
     $linkedClient=$prev['client_id']??null;
+    $source=null;
     if($isNew&&$sourceLead!==''){
         $leadLock=@fopen($DATA.'/employee-leads-write.lock','c+b');
         if(!$leadLock||!flock($leadLock,LOCK_EX))out(['ok'=>false,'err'=>'Хранилище занято.'],503);
@@ -592,6 +594,9 @@ if ($action === 'save') {
             'history'=>[['t'=>$now, 'u'=>$user, 'm'=>'Создана запись']],
             'v'=>$ver,
         ];
+        try{$it=klio_loy_apply($b,$it,null,$source,!empty($body['loyalty_accept_full_price'])&&$me['role']!=='employee');}
+        catch(DomainException $e){out(['ok'=>false,'err'=>$e->getMessage(),'reason'=>'loyalty_conflict'],409);}
+        catch(Throwable $e){out(['ok'=>false,'err'=>'Скидки временно недоступны.'],503);}
         /* метка поступления наличных в кассу: первая фиксация оплаты «Наличные» */
         if ($pay === 'cash' && $amount !== null && $amount > 0 && $state === '') $it['cash_at'] = $now;
         if($sourceLead!==''){
@@ -664,6 +669,10 @@ if ($action === 'save') {
     /* метка поступления наличных: ставится один раз при первой фиксации оплаты «Наличные»;
        записи, закрытые до появления кассы, метку не получают и в учёт не попадают */
     if ($pay === 'cash' && $amount !== null && $amount > 0 && $state === '' && empty($it['cash_at'])) $it['cash_at'] = $now;
+    try{$it=klio_loy_apply($b,$it,$old,null,!empty($body['loyalty_accept_full_price'])&&$me['role']!=='employee');}
+    catch(DomainException $e){out(['ok'=>false,'err'=>$e->getMessage(),'reason'=>'loyalty_conflict'],409);}
+    catch(Throwable $e){out(['ok'=>false,'err'=>'Скидки временно недоступны.'],503);}
+    if(($old['loyalty']['status']??null)!==($it['loyalty']['status']??null))$hist[]='Купон: '.(['reserved'=>'зарезервирован','released'=>'освобождён','used'=>'использован'][$it['loyalty']['status']??'']??'изменён');
     $it['v'] = $ver;
     foreach ($hist as $m) $it['history'][] = ['t'=>$now, 'u'=>$user, 'm'=>$m];
     if (count($it['history']) > 200) $it['history'] = array_slice($it['history'], -200);
@@ -710,6 +719,7 @@ if ($action === 'save') {
     if (eff_status($old) !== 'done' && eff_status($it) === 'done')
         $evs[] = ['complete', 'Запись завершена', [], [], 0];
 
+    if(($old['loyalty']['status']??null)!==($it['loyalty']['status']??null))$evs[]=['loyalty_change','Изменён статус купона',klio_loy_display($old['loyalty']??null)??[],klio_loy_display($it['loyalty']??null)??[],0];
     foreach ($evs as $e) {
         $extra = $evBase; $extra['spec_id']=$it['spec_id']??''; $extra['previous_spec_id']=$old['spec_id']??'';
         if ($e[2]) $extra['before'] = $e[2];
@@ -920,7 +930,8 @@ if ($action === 'delete') {
             $b['version']++;
             /* tombstone, чтобы клиенты убрали запись */
             $tomb=['id'=>$id,'deleted'=>true,'v'=>$b['version']];
-            foreach(['source_lead','client_id','confirmation','confirmation_event'] as $k)if(array_key_exists($k,$x))$tomb[$k]=$x[$k];
+            foreach(['source_lead','client_id','confirmation','confirmation_event','loyalty'] as $k)if(array_key_exists($k,$x))$tomb[$k]=$x[$k];
+            if(($tomb['loyalty']['status']??'')==='reserved')$tomb['loyalty']['status']='released';
             $b['items'][]=$tomb;
             book_save($b);
             hist_log('delete', 'booking', $id, 'Запись удалена', $info, $me['name'] ?: '—', $me['src'],

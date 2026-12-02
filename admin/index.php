@@ -511,6 +511,7 @@ if (is_auth() && !$need_setup && ($_GET['export'] ?? '') === 'csv') {
     exit;
 }
 
+function panel_client_url($kind,$id){return 'index.php?p=client&kind='.rawurlencode($kind).'&id='.rawurlencode((string)$id);}
 function panel_live_render($page){
     global $DATA_DIR,$F_RATING,$STATUSES;
     $book=klio_lead_json($DATA_DIR.'/bookings.json');
@@ -590,7 +591,7 @@ if ($page === 'leads') {
         $state=$p['booking_state']??null;
         $label=$linked?(['confirmed'=>'Подтверждена','completed'=>'Услуга оказана','canceled'=>'Запись отменена','noshow'=>'Клиент не пришёл','deleted'=>'Запись удалена'][$state]??$STATUSES[$st]):($st==='done'?'Обработана без записи':$STATUSES[$st]);
         echo '<div class="lead" data-lead-id="'.e($lid).'" data-lead-status="'.e($st).'"><div class="top">',
-             '<span><span class="nm">' . e($l['name'] ?? 'Без имени') . '</span> · <a class="ph" href="tel:+' . e($l['phone'] ?? '') . '">+' . e($l['phone'] ?? '') . '</a></span>',
+             '<span><a class="nm" data-client-profile href="'.e(panel_client_url('lead',$lid)).'">' . e($l['name'] ?? 'Без имени') . '</a> · <a class="ph" href="tel:+' . e($l['phone'] ?? '') . '">+' . e($l['phone'] ?? '') . '</a></span>',
              '<span class="badge b-' . e($st) . '">' . e($label) . '</span></div>',
              '<div class="dt">' . e($l['date'] ?? '') . ' · ' . e($l['type'] ?? 'заявка') . ' · ' . e($l['page'] === 'app' ? 'приложение' : 'сайт') . '</div>';
         if ($det) echo '<div class="det">' . implode('<br>', $det) . '</div>';
@@ -779,8 +780,8 @@ $nav = ['dashboard'=>'Главная','salon'=>'Салон','specialists'=>'Сп
 $navIc = ['dashboard'=>'⌂','salon'=>'📅','specialists'=>'♙','leads'=>'🔔','content'=>'★','cards'=>'🖼','gcal'=>'🔗','password'=>'🔑'];
 if(panel_owner()){ $nav['users']='Пользователи и доступы';$navIc['users']='👥'; }else{unset($nav['password']);}
 if(in_array($page,['password','users'],true)&&!panel_owner()){http_response_code(403);exit('Недостаточно прав.');}
-if (!isset($nav[$page])) $page = 'dashboard';
-head_html($nav[$page]);
+if (!isset($nav[$page])&&$page!=='client') $page = 'dashboard';
+head_html($page==='client'?'Карточка клиента':$nav[$page]);
 echo '<div class="wrap"><aside class="side">',
      '<div><div class="logo">КЛИО</div><div class="sub">панель управления</div></div>',
      '<button id="sideTgl" type="button" title="Свернуть / развернуть меню">☰</button>';
@@ -788,6 +789,8 @@ foreach ($nav as $k => $v) echo '<a class="nav' . ($page === $k ? ' on' : '') . 
 echo '<div class="out"><form method="post">';csrf_field();echo '<input type="hidden" name="action" value="logout"><button>Выйти</button></form></div>',
      '</aside><main class="main">';
 if ($flash) echo '<div class="flash ' . ($flash[1] ? 'ok' : 'err') . '">' . e($flash[0]) . '</div>';
+
+if($page==='client'){require_once __DIR__.'/client-profile.php';panel_client_profile();}
 
 /* Dashboard and leads share one authenticated fragment renderer. */
 if ($page==='dashboard'||$page==='leads'){
@@ -968,7 +971,7 @@ if ($page === 'salon' || $page === 'specialists') {
          '<link rel="stylesheet" href="/manage/finance.css?v=1">',
          '<link rel="stylesheet" href="/app/profile.css"><script src="/app/photo.js"></script>',
          '<script src="/manage/finance.js?v=2"></script>',
-         '<script src="/manage/manage.js?v=18.5-panel"></script>',
+         '<script src="/manage/manage.js?v=18.5.1-panel"></script>',
          '<link rel="stylesheet" href="/comms/comms.css?v=2">',
          '<script defer src="/comms/comms.js?v=2"></script>';
 }

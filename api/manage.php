@@ -232,6 +232,15 @@ $me=token_check();
 if(!$me)out(['ok'=>false,'err'=>'Нужна авторизация.'],401);
 if(!ka_allowed($me['role'],$action))out(['ok'=>false,'err'=>'Недостаточно прав.'],403);
 if($action==='whoami')out(['ok'=>true,'name'=>$me['name'],'role'=>$me['role']]);
+if($action==='client_profile'){
+    if($method!=='GET')out(['ok'=>false],405);
+    if(!in_array($me['role'],['owner','administrator'],true))out(['ok'=>false],403);
+    require_once __DIR__.'/client-profile.php';
+    try{out(['ok'=>true,'profile'=>klio_cp_build($DATA,$_GET['kind']??'',$_GET['id']??'')]);}
+    catch(InvalidArgumentException $e){out(['ok'=>false,'err'=>$e->getMessage()],400);}
+    catch(OutOfBoundsException $e){out(['ok'=>false,'err'=>$e->getMessage()],404);}
+    catch(Throwable $e){out(['ok'=>false,'err'=>'Данные клиента временно недоступны.'],503);}
+}
 if($action==='logout'){if($method!=='POST')out(['ok'=>false],405);ka_logout($me['token_hash']);try{kp_logout($me);}catch(Throwable $e){}out(['ok'=>true]);}
 if(in_array($action,['push_register','push_unregister'],true)){
     if($method!=='POST')out(['ok'=>false],405);

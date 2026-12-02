@@ -71,10 +71,42 @@ ka_create($o,['login'=>'other-fixture','password'=>getenv('FIX_OTHER'),'name'=>'
         assert manage("whoami",emp)["role"]=="employee"
         manage("state",expect=401);manage("access_list",emp,expect=403);manage("access_list",admin,expect=403)
         print("PASS login, real panel session and role boundaries",flush=True)
+        # Real V4 account schema, private SQLite outside the document root.
+        import hashlib, sqlite3
+        private=site.parent/(".klio-client-"+hashlib.sha256(str(site/"api").encode()).hexdigest()[:16])
+        private.mkdir(mode=0o700);store=private/"clients.sqlite"
+        cid="a"*32;othercid="b"*32
+        with sqlite3.connect(store) as db:
+            db.executescript("CREATE TABLE clients(id TEXT PRIMARY KEY,phone TEXT UNIQUE NOT NULL,name TEXT NOT NULL,created INTEGER NOT NULL,consent_at INTEGER,birthday TEXT,reminders INTEGER,password_hash TEXT,login TEXT); CREATE TABLE client_gift_coupons(campaign TEXT,client_id TEXT,service TEXT,title TEXT,code TEXT UNIQUE,created_at INTEGER,expires TEXT,status TEXT,PRIMARY KEY(campaign,client_id,service));")
+            db.executemany("INSERT INTO clients VALUES(?,?,?,?,?,?,?,?,?)",[(cid,"79000000001","Профиль А",1,1,"1990-01-01",1,"fixture-hash-A","fixture-login-A"),(othercid,"79000000002","Профиль Б",1,1,"",0,"fixture-hash-B","fixture-login-B")])
+            db.executemany("INSERT INTO client_gift_coupons VALUES(?,?,?,?,?,?,?,?)",[("christmas-2026",cid,"pedicure","Скидка 20%","fixture-secret-code-A",1,"2099-01-01","active"),("christmas-2026",othercid,"massage","Скидка 15%","fixture-secret-code-B",1,"2099-01-01","active")])
+        store_before=store.read_bytes()
         assert len(request("/api/masters.php")["masters"])==2
         date=(datetime.date.today()+datetime.timedelta(days=1)).isoformat()
         lead=request("/api/lead.php",{"type":"Запись","page":"/","fields":{"Имя":"Тестовый клиент","Телефон":"70000000001","Мастер":profiles[0]["name"],"ID мастера":profiles[0]["id"],"Направление":direction,"Услуга":service,"Желаемая дата":date,"Желаемое время":"11:00"}})
         assert lead["status"]=="accepted"; lid=lead["id"]
+        # Only synthetic fixture: simulate a previously authenticated client ID.
+        leadfile=data/"leads.jsonl";original=json.loads(leadfile.read_text().splitlines()[-1]);original["client_id"]=cid
+        with leadfile.open("a") as f:f.write(json.dumps(original)+"\n")
+        unrelated=dict(original,id="klio-unrelated-test",client_id=othercid,name="НЕ СВЯЗАННЫЙ КЛИЕНТ")
+        guest=dict(original,id="klio-guest-test",client_id=None,name="ГОСТЕВАЯ ЗАЯВКА")
+        with leadfile.open("a") as f:
+            for item in (unrelated,guest):f.write(json.dumps(item)+"\n")
+        def cp(t,kind="lead",id=lid,expect=200):
+            return manage("client_profile",t,expect=expect,query="&kind="+kind+"&id="+id)
+        for t in [owner,admin]:
+            pr=cp(t)["profile"]
+            assert pr["customer"]["name"]=="Профиль А" and pr["customer"]["id"]==cid
+            assert {x["id"] for x in pr["requests"]}=={lid}
+            assert len(pr["coupons"])==1 and pr["coupons"][0]["title"]=="Скидка 20%"
+            assert "fixture-secret-code" not in json.dumps(pr) and "password_hash" not in json.dumps(pr) and "fixture-login" not in json.dumps(pr)
+        cp(emp,expect=403);cp(other,expect=403);cp(None,expect=401)
+        assert cp(admin,id="klio-guest-test")["profile"]["identity"]=="unlinked"
+        assert len(cp(admin,id="klio-guest-test")["profile"]["requests"])==1
+        assert "fixture-secret-code" not in panel("/admin/index.php?p=client&kind=lead&id="+lid)
+        assert "Скидка 20%" in panel("/admin/index.php?p=client&kind=lead&id="+lid)
+        assert store.read_bytes()==store_before
+        print("PASS client profile uses stable ID only, exact V4 coupon schema, role isolation, no credential/code disclosure or database writes",flush=True)
         assert lid in lead_ids(owner) and lid in lead_ids(admin) and lid not in lead_ids(emp) and lid not in lead_ids(other)
         assert lid in panel("/admin/index.php?p=leads")
         livepath="/admin/index.php?p=leads&live=leads&st=new"
@@ -118,6 +150,11 @@ ka_create($o,['login'=>'other-fixture','password'=>getenv('FIX_OTHER'),'name'=>'
         manage("save",owner,dict(booking,source_lead="",spec=profiles[1]["name"],start="13:00",end="14:00",amount=1000,reward=400,pay="qr",done=True))
         assert manage("state",owner)["cash"]["balance"]==600
         assert manage("employee_payments",emp)["totals"]["reward"]==400
+        pr=cp(admin,"booking",bid)["profile"]
+        assert pr["customer"]["id"]==cid and pr["summary"]["completed"]==1 and pr["summary"]["paid"]==1000
+        assert len(pr["visits"])==1 and pr["visits"][0]["id"]==bid
+        assert "reward" not in json.dumps(pr) and store.read_bytes()==store_before
+        print("PASS profile from calendar includes exact linked completed visit and client payment, not master reward",flush=True)
         print("PASS employee booking, idempotency, role isolation, cash and noncash sync",flush=True)
         # Step 3: real HTTP routes, two staff accounts, isolated data, concurrent workers.
         def availability(mid=profiles[0]["id"],day=date,start="10:30"):

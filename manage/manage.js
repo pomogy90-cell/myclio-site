@@ -1236,7 +1236,7 @@ function openCard(bid, soft, prefill){
     '<button class="mng-x" id="mcX">✕</button>' +
     '<div class="dt">' + esc(dRus(it.date)) + ' · ' + esc(it.start) + '–' + esc(it.end) + ' &nbsp;<span class="mng-st stt-' + st + '">' + ST_RU[st] + '</span></div>' +
     '<h2>' + (isNew ? 'Новая запись' : esc(svcLine(it))) + '</h2>' +
-    (isNew ? '' : '<div class="who">Специалист: ' + esc(it.spec) + '<br>Клиент: ' + esc(it.client || '—') +
+    (isNew ? '' : '<div class="who">Специалист: ' + esc(it.spec) + '<br>Клиент: ' + (S.panel?'<a data-client-profile href="/admin/index.php?p=client&amp;kind=booking&amp;id='+encodeURIComponent(it.id)+'">'+esc(it.client||'—')+'</a>':esc(it.client || '—')) +
       (it.phone ? ' · <a href="tel:' + esc(it.phone) + '" style="color:inherit;font-weight:700">' + esc(it.phone) + '</a>' : '') + '</div>') +
 
     dkBanner +
@@ -1992,7 +1992,7 @@ function openLeadCard(l, readonly){
     '<div class="mng-grip"></div>' +
     '<button class="mng-x" id="mlX">✕</button>' +
     '<div class="dt">' + esc(l.date || '') + ' · заявка ' + esc(srcRu) + ' &nbsp;<span class="mng-st ' + (readonly ? 'stt-done' : 'stt-planned') + '">' + (readonly ? 'Обработана' : 'Новая заявка') + '</span></div>' +
-    '<h2>' + esc(l.name || 'Без имени') + '</h2>' +
+    '<h2>' + (S.panel?'<a data-client-profile href="/admin/index.php?p=client&amp;kind=lead&amp;id='+encodeURIComponent(l.id)+'">'+esc(l.name||'Без имени')+'</a>':esc(l.name || 'Без имени')) + '</h2>' +
     '<div class="who">' + (l.phone ? '<a href="tel:+' + esc(String(l.phone).replace(/^\+/,'')) + '" style="color:inherit;font-weight:700">+' + esc(String(l.phone).replace(/^\+/,'')) + '</a>' : 'без телефона') +
       (readonly && l.done_by ? '<br>Обработал(а): ' + esc(l.done_by) : '') + '</div>' +
     '<hr class="mng-hr">' +

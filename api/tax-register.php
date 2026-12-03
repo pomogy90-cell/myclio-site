@@ -43,7 +43,7 @@ function tx_setting(array $s,array $b):array{
   $last=end($s['settings']);if($start<=$last['start']||$start<fin_day(time()))throw new InvalidArgumentException('Новая редакция — только с новой даты, не задним числом.');
   foreach($s['entries'] as $r)if($r['date']>=$start)throw new InvalidArgumentException('Существуют проводки на дату нового режима. Требуется сверка.');
  }
- $p=['mode'=>$mode,'entity'=>$entity,'start'=>$start,'name'=>tx_text($b['name']??null),'inn'=>tx_digits($b['inn']??null,$entity==='ip'?'/^\d{12}$/D':'/^\d{10}$/D'),'oktmo'=>tx_digits($b['oktmo']??null,'/^(?:\d{8}|\d{11})$/D'),'ifns'=>tx_digits($b['ifns']??null,'/^\d{4}$/D'),'region'=>tx_text($b['region']??null),'basis'=>tx_text($b['basis']??null),'vat'=>tx_text($b['vat']??'',100,false)];
+ $p=['mode'=>$mode,'entity'=>$entity,'start'=>$start,'name'=>tx_text($b['name']??null),'inn'=>tx_digits($b['inn']??null,$entity==='ip'?'/^\d{12}$/D':'/^\d{10}$/D'),'oktmo'=>tx_digits($b['oktmo']??null,'/^(?:\d{8}|\d{11})$/D'),'ifns'=>tx_digits($b['ifns']??null,'/^\d{4}$/D'),'region'=>tx_text($b['region']??null),'basis'=>tx_text($b['basis']??null),'vat'=>tx_text($b['vat']??'',100,false),'okpo'=>tx_text($b['okpo']??'',12,false),'banks'=>tx_text($b['banks']??'',1000,false)];
  if($usn){
   $rate=fin_money($b['rate']??'');if($rate>3000)throw new InvalidArgumentException('Проверьте ставку УСН.');
   $p['rate']=$rate;$p['rate_basis']=tx_text($b['rate_basis']??null);
@@ -105,6 +105,31 @@ function tx_totals(array $rows):array{
  foreach($rows as $r)$v[$r['kind']]+=$r['amount'];
  $v['net_income']=$v['income']-$v['refund'];$v['net_expense']=$v['expense']-$v['expense_reverse'];return $v;
 }
+/* FNS order 07.11.2023 EA-7-3/816@, annexes 3 and 6. Draft of the income section for the full patent period; not an arbitrary-date excerpt. */
+function tx_patent_books(array $s,string $from,string $to):array{
+ $books=[];
+ foreach($s['settings'] as $cfg){
+  $p=$cfg['patent']??null;if(!$p||$p['from']>$to||$p['to']<$from)continue;
+  $key=$cfg['inn'].'|'.$p['number'].'|'.$p['from'].'|'.$p['to'];
+  if(isset($books[$key]))continue;
+  $rows=array_values(array_filter($s['entries'],fn($r)=>$r['regime']==='psn'&&$r['patent_number']===$p['number']&&$r['date']>=$p['from']&&$r['date']<=$p['to']&&in_array($r['kind'],['income','refund'],true)));
+  usort($rows,fn($a,$b)=>strcmp($a['date'],$b['date'])?:strcmp($a['id'],$b['id']));
+  $books[$key]=['patent'=>$p,'name'=>$cfg['name'],'inn'=>$cfg['inn'],'okpo'=>$cfg['okpo']??'','banks'=>$cfg['banks']??'','rows'=>$rows,'net_income'=>tx_totals($rows)['net_income'],'status'=>'draft','form_reference'=>'ФНС 07.11.2023 № ЕА-7-3/816@, приложения 3 и 6'];
+ }return array_values($books);
+}
+function tx_psn_limits(array $s,string $from,string $to):array{
+ $income=[];
+ foreach($s['entries'] as $r)if(in_array($r['kind'],['income','refund'],true)){
+  $year=(int)substr($r['date'],0,4);$income[$year]=($income[$year]??0)+($r['kind']==='income'?1:-1)*$r['amount'];
+ }
+ $out=[];
+ for($year=max(2026,(int)substr($from,0,4));$year<=min(2099,(int)substr($to,0,4)+1);$year++){
+  $limit=($year===2026?20000000:($year===2027?15000000:10000000))*100;
+  $current=$income[$year]??0;$prev=$income[$year-1]??0;$peak=max($current,$prev);
+  $out[]=['year'=>$year,'limit'=>$limit,'current'=>$current,'previous'=>$prev,'percent'=>round(100*$peak/$limit,2),'status'=>$peak>$limit?'exceeded':($peak>=$limit*.8?'warning':'incomplete')];
+ }
+ return $out;
+}
 function tx_report(array $s,array $c,string $from,string $to):array{
  tx_date($from);tx_date($to);if($from>$to)throw new InvalidArgumentException('Проверьте период.');
  $rows=array_values(array_filter($s['entries'],fn($r)=>$r['date']>=$from&&$r['date']<=$to));
@@ -134,7 +159,7 @@ function tx_report(array $s,array $c,string $from,string $to):array{
  $block=['Официальные формы ФНС и XSD пока не реализованы.','Необходима сверка с ККТ/ОФД, банковскими выписками и доходами вне КЛИО.','Взносы, авансы, НДС, льготы и перенос убытков требуют отдельного расчёта.'];
  if(!$s['settings'])$block[]='Не настроен налоговый режим.';
  if($review)$block[]='Есть несверенные или изменённые источники: '.count($review);
- return ['ok'=>true,'from'=>$from,'to'=>$to,'status'=>'draft','official_ready'=>false,'settings'=>$s['settings'],'rows'=>$rows,'totals'=>tx_totals($rows),'groups'=>$summaries,'review'=>$review,'estimates'=>$estimates,'blockers'=>$block,'packages'=>$s['packages']];
+ return ['ok'=>true,'from'=>$from,'to'=>$to,'status'=>'draft','official_ready'=>false,'settings'=>$s['settings'],'rows'=>$rows,'totals'=>tx_totals($rows),'groups'=>$summaries,'patent_books'=>tx_patent_books($s,$from,$to),'psn_limits'=>tx_psn_limits($s,$from,$to),'review'=>$review,'estimates'=>$estimates,'blockers'=>$block,'packages'=>$s['packages']];
 }
 function tx_handle($action,$b,$me,$method):void{
  if(($me['role']??'')!=='owner')out(['ok'=>false,'err'=>'Нет доступа.'],403);

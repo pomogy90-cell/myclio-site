@@ -117,8 +117,9 @@ with tempfile.TemporaryDirectory(prefix="klio-owner-sync-") as tmp:
             expect(web_owner.locator('[data-v="finance"]')).to_be_visible(timeout=12000)
             expect(web_owner.locator("#mngOvl [data-client-profile]")).to_be_visible(timeout=12000)
             web_owner.locator("#mngOvl [data-client-profile]").click()
-            expect(web_owner.locator("[data-profile-coupons]")).to_contain_text("Использован")
-            web_owner.locator("#mcpClose").click()
+            expect(web_owner.locator("#klioClientCoupons")).to_contain_text("Использован")
+            expect(web_owner.locator("#klioClientProfile")).to_contain_text("Клиент со скидкой")
+            assert "private-demo" not in web_owner.locator("#klioClientCoupons").inner_text()
             for section in ("dashboard","salon","specialists","leads","content","cards","users","password"):
                 response=web_owner.goto(origin+"/admin/index.php?p="+section)
                 assert response and response.status==200,section

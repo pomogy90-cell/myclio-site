@@ -151,6 +151,16 @@ try{
         ca_cookie('',time()-3600);ca_out(['ok'=>true]);
     }
     $c=ca_session($d);
+    if(in_array($action,['push_register','push_unregister'],true)){
+        require_once __DIR__.'/fcm-push.php';
+        $binding=hash('sha256',ca_token());
+        $u=['id'=>$c['id'],'role'=>'client','token_hash'=>$binding];
+        try{
+            if($action==='push_register')kp_register($u,$b['fcm']??null);
+            else kp_unregister($u,(string)($b['fcm']??''));
+        }catch(InvalidArgumentException $e){ca_fail('Недопустимый идентификатор устройства.',400);}
+        ca_out(['ok'=>true,'binding'=>$binding,'delivery_enabled'=>fcm_ready()]);
+    }
     if($action==='me')ca_out(ca_snapshot($c));
     if($action==='set_login'){
         $login=ca_login($b['login']??'');if(!$login)ca_fail('Логин: 3–32 латинских символа.',422);

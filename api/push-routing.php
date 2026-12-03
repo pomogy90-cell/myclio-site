@@ -48,10 +48,25 @@ function kp_event_masters($ev) {
         $ev['snap']['master_id']??'', $ev['snap']['fields']['ID мастера']??''
     ]),function($s){return is_string($s)&&$s!=='';})));
 }
+function kp_client_session_hash($hash):?array{
+    if(!is_string($hash)||!preg_match('/^[a-f0-9]{64}$/D',$hash))return null;
+    $path=dirname(__DIR__,2).'/.klio-client-'.substr(hash('sha256',__DIR__),0,16).'/clients.sqlite';
+    if(!is_file($path))return null;
+    $d=new PDO('sqlite:'.$path,null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::SQLITE_ATTR_OPEN_FLAGS=>PDO::SQLITE_OPEN_READONLY]);
+    $d->exec('PRAGMA busy_timeout=3000;PRAGMA query_only=ON;');
+    $q=$d->prepare("SELECT c.id,c.reminders FROM clients c JOIN sessions s ON s.client_id=c.id WHERE s.token_hash=? AND s.expires>? AND c.password_hash IS NOT NULL AND c.consent_at IS NOT NULL AND c.name<>''");$q->execute([$hash,time()]);
+    $u=$q->fetch();return $u?['id'=>$u['id'],'role'=>'client','active'=>true,'reminders'=>(bool)$u['reminders'],'token_hash'=>$hash]:null;
+}
+function kp_client_recipient(array $ev):?string{
+    if(($ev['obj']??'')!=='booking'||!in_array($ev['type']??'',['create','cancel','delete','reschedule','return'],true))return null;
+    $id=$ev['client_id']??$ev['snap']['client_id']??$ev['after']['client_id']??$ev['before']['client_id']??null;
+    return is_string($id)&&preg_match('/^[a-f0-9]{32}$/D',$id)?$id:null;
+}
 function kp_can_receive($u,$ev) {
     if(empty($u['active']))return false;
     $role=$u['role']??'';
     $obj=$ev['obj']??'';
+    if($role==='client')return $u['id']===kp_client_recipient($ev);
     if($obj==='comms')return isset($ev['recipient'])&&$u['id']===$ev['recipient'];
     if($role==='owner')return in_array($obj,['booking','lead','cash','access','finance'],true);
     if($role==='administrator')return in_array($obj,['booking','lead'],true);
@@ -60,6 +75,10 @@ function kp_can_receive($u,$ev) {
 }
 function kp_payload($ev,$u,$binding) {
     $type=(string)($ev['type']??'event');$obj=$ev['obj']??'';
+    if($u['role']==='client'){
+        $title=match($type){'create'=>'Запись подтверждена','cancel','delete'=>'Запись отменена','reschedule'=>'Время записи изменено','return'=>'Запись восстановлена',default=>'КЛИО · обновление'};
+        return ['title'=>$title,'body'=>'Откройте личный кабинет для просмотра.','kind'=>'event','type'=>$type,'open'=>'account','role'=>'client','binding'=>$binding,'event_id'=>'event:'.($ev['seq']??'0'),'call_id'=>'','expires'=>(string)((int)($ev['t']??time())+86400)];
+    }
     $kind=$obj==='comms'?($type==='call_offer'?'call':($type==='call_end'?'call_end':'message')):'event';
     $title=$kind==='call'?'Входящий звонок КЛИО':($kind==='message'?'Новое сообщение КЛИО':($kind==='call_end'?'Звонок завершён':'КЛИО · обновление'));
     // Never put customer information, money, message content or SDP into a lock-screen payload.
@@ -73,7 +92,7 @@ function kp_payload($ev,$u,$binding) {
 function kp_targets($ev) {
     $out=[];$rows=kp_devices(false,function($s){return $s;});
     foreach($rows as $fcm=>$row){
-        try{$u=ka_token_hash($row['token_hash']??'');}catch(Throwable $e){continue;}
+        try{$u=($row['role']??'')==='client'?kp_client_session_hash($row['token_hash']??''):ka_token_hash($row['token_hash']??'');}catch(Throwable $e){continue;}
         if(!$u||$u['id']!==($row['uid']??'')||!kp_can_receive($u,$ev))continue;
         $out[$fcm]=kp_payload($ev,$u,$row['token_hash']);
     }

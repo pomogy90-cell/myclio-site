@@ -14,6 +14,7 @@ function kp_outbox_event(array $ev):array{
     $e=array_intersect_key($ev,array_flip(['obj','type','seq','oid','recipient','t','call_id']));
     // Only routing identifiers retained, never customer name, phone, message body or financial data.
     $e['master_ids']=kp_event_masters($ev);
+    if($client=kp_client_recipient($ev))$e['client_id']=$client;
     return $e;
 }
 function kp_outbox_enqueue(PDO $db,array $ev,int $now):int{

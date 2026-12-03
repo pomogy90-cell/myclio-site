@@ -107,6 +107,35 @@ with tempfile.TemporaryDirectory(prefix="klio-owner-sync-") as tmp:
             owner.locator("#mngOvl [data-client-profile]").click()
             expect(owner.locator("[data-profile-coupons]")).to_contain_text("Использован")
             print("PASS owner completion records payment and coupon usage, profile reflects used state",flush=True)
+            if os.environ.get("KLIO_ACCEPTANCE_SCREENSHOTS"):
+                dest=pathlib.Path(os.environ["KLIO_ACCEPTANCE_SCREENSHOTS"]);dest.mkdir(parents=True,exist_ok=True)
+                owner.screenshot(path=str(dest/"03-owner-client-profile.png"),full_page=True,animations="disabled")
+            if os.environ.get("KLIO_ACCEPTANCE")=="1":
+                from zoneinfo import ZoneInfo
+                today=datetime.datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat()
+                owner_token=json.loads(owner.evaluate("localStorage.getItem('klio_manage')"))["token"]
+                def fin(action,body=None,query=""):
+                    headers={"X-Token":owner_token}
+                    result=oc.request.get(origin+"/api/manage.php?action="+action+query,headers=headers) if body is None else oc.request.post(origin+"/api/manage.php",headers=headers,data={"action":action}|body)
+                    assert result.ok,(action,result.status,result.text())
+                    return result.json()
+                fin("finance_tax_setting",{"op":"acceptance-usn","mode":"usn_income","entity":"ip","start":today,"name":"ИП Тест","inn":"770000000001","oktmo":"45300000","ifns":"7701","region":"Москва","basis":"Тестовый режим","rate":"6","rate_basis":"Тестовая ставка"})
+                q="&from="+today+"&to="+today
+                m=fin("finance_report",query=q)
+                assert m["summary"]["crm_income"]==280000
+                report=fin("finance_tax_report",query=q)
+                c=next(x for x in report["review"] if x["id"]=="booking:"+bid+":income")
+                assert c["amount"]==280000 and c["channel"]=="cash"
+                fin("finance_tax_entry",{"op":"acceptance-payment","date":today,"regime":"usn_income","kind":"income","amount":"2800","channel":"cash","document":"fixture-check-1","document_date":today,"source":c["id"],"fingerprint":c["fingerprint"],"basis":"Синтетический чек","label":"Оплата услуги"})
+                report=fin("finance_tax_report",query=q)
+                assert report["totals"]["net_income"]==280000 and not report["official_ready"]
+                assert not any(x["id"]==c["id"] for x in report["review"])
+                fin("finance_tax_generate",{"op":"acceptance-report","from":today,"to":today})
+                package=fin("finance_tax_package",query="&id=acceptance-report")["package"]
+                assert package["totals"]["net_income"]==280000
+                assert package["estimates"][0]["quarters"][-1]["gross_tax"]==16800
+                print("PASS stage10 complete lead to CRM appointment to paid discounted service to management accounts and reconciled tax archive",flush=True)
+
             # Verify the same owner identity and record through the full web panel.
             wc=b.new_context(viewport={"width":1280,"height":900});web_owner=wc.new_page()
             web_owner.goto(origin+"/admin/index.php")
@@ -120,6 +149,9 @@ with tempfile.TemporaryDirectory(prefix="klio-owner-sync-") as tmp:
             expect(web_owner.locator("#klioClientCoupons")).to_contain_text("Использован")
             expect(web_owner.locator("#klioClientProfile")).to_contain_text("Клиент со скидкой")
             assert "private-demo" not in web_owner.locator("#klioClientCoupons").inner_text()
+            if os.environ.get("KLIO_ACCEPTANCE_SCREENSHOTS"):
+                dest=pathlib.Path(os.environ["KLIO_ACCEPTANCE_SCREENSHOTS"]);dest.mkdir(parents=True,exist_ok=True)
+                web_owner.screenshot(path=str(dest/"04-web-admin-profile.png"),full_page=True,animations="disabled")
             for section in ("dashboard","salon","specialists","leads","content","cards","users","password"):
                 response=web_owner.goto(origin+"/admin/index.php?p="+section)
                 assert response and response.status==200,section

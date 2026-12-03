@@ -411,6 +411,9 @@ ka_create($o,['login'=>'other-fixture','password'=>getenv('FIX_OTHER'),'name'=>'
                 expect(ep.locator('#klioComms [data-act="accept"]')).to_be_visible(timeout=15000)
                 ep.locator('#klioComms [data-act="accept"]').click()
                 stream_ok(op);stream_ok(ep)
+                if os.environ.get("KLIO_ACCEPTANCE_SCREENSHOTS"):
+                    dest=pathlib.Path(os.environ["KLIO_ACCEPTANCE_SCREENSHOTS"]);dest.mkdir(parents=True,exist_ok=True)
+                    ep.screenshot(path=str(dest/"07-employee-call.png"),full_page=True,animations="disabled")
                 ep.locator('#klioComms [data-act="mute"]').click()
                 expect(ep.locator('#klioComms [data-act="mute"]')).to_have_text("Включить микрофон")
                 ep.locator('#klioComms [data-act="end"]').click()

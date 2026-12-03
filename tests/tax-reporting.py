@@ -86,6 +86,9 @@ with tempfile.TemporaryDirectory(prefix="klio-tax-") as tmp:
             page.locator('[data-tab="tax"]').click()
             expect(page.locator("#taxSetting")).to_be_visible(timeout=15000)
             expect(page.locator("#taxGenerate")).to_be_visible()
+            if os.environ.get("KLIO_ACCEPTANCE_SCREENSHOTS"):
+                dest=pathlib.Path(os.environ["KLIO_ACCEPTANCE_SCREENSHOTS"]);dest.mkdir(parents=True,exist_ok=True)
+                page.screenshot(path=str(dest/"06-tax-report.png"),full_page=True,animations="disabled")
             expect(page.locator("#mngBody")).to_contain_text("Официальная выгрузка")
             with page.expect_download(timeout=15000) as download:
                 page.locator("#taxGenerate").click()

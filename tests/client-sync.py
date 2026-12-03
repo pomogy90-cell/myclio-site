@@ -60,6 +60,12 @@ with tempfile.TemporaryDirectory(prefix="klio-client-sync-") as tmp:
             account(other,"register",409,name="Дубль",phone="+79000000003",login="CLIENT-FIXTURE-A",password=pwd,consent=True)
             request(other,"/api/client-account.php",{"action":"me"},403,{"Origin":"https://example.invalid"})
             print("PASS actual site registration, independent client app login, same stable ID, duplicate and foreign origin rejection",flush=True)
+            if os.environ.get("KLIO_ACCEPTANCE_SCREENSHOTS"):
+                dest=pathlib.Path(os.environ["KLIO_ACCEPTANCE_SCREENSHOTS"]);dest.mkdir(parents=True,exist_ok=True)
+                w.screenshot(path=str(dest/"01-site-account.png"),full_page=True,animations="disabled")
+            if os.environ.get("KLIO_ACCEPTANCE_SCREENSHOTS"):
+                dest=pathlib.Path(os.environ["KLIO_ACCEPTANCE_SCREENSHOTS"]);dest.mkdir(parents=True,exist_ok=True)
+                a.screenshot(path=str(dest/"02-client-account.png"),full_page=True,animations="disabled")
             # Test V4 gift issuance and exact projection through existing loyalty ledger.
             dbpath=site.parent/(".klio-client-"+hashlib.sha256(str(site/"api").encode()).hexdigest()[:16])/"clients.sqlite"
             with sqlite3.connect(dbpath) as d:
@@ -159,6 +165,9 @@ with tempfile.TemporaryDirectory(prefix="klio-client-sync-") as tmp:
             ab.get_by_role("button",name="Подарки и скидки").click()
             expect(ab.get_by_text("Использован",exact=True)).to_be_visible(timeout=15000)
             print("PASS CRM confirmation, discount reservation and consumption, client app history and coupon view",flush=True)
+            if os.environ.get("KLIO_ACCEPTANCE_SCREENSHOTS"):
+                dest=pathlib.Path(os.environ["KLIO_ACCEPTANCE_SCREENSHOTS"]);dest.mkdir(parents=True,exist_ok=True)
+                a.screenshot(path=str(dest/"05-client-wallet.png"),full_page=True,animations="disabled")
             # Fail closed when CRM is temporarily corrupted without losing account.
             p=data/"bookings.json";old=p.read_bytes();p.write_text("{invalid")
             assert account(web,"me")["history_status"]=="unavailable"

@@ -46,6 +46,9 @@ with tempfile.TemporaryDirectory(prefix="klio-tax-") as tmp:
             call("finance_tax_entry",entry("outside-0001","2026-01-01","100"),400)
             old=call("finance_tax_report",query="&from=2025-01-01&to=2025-12-31")
             assert old["totals"]["net_income"]==800000 and not old["official_ready"]
+            assert len(old["patent_books"])==1 and old["patent_books"][0]["net_income"]==800000
+            narrow=call("finance_tax_report",query="&from=2025-05-01&to=2025-05-31")
+            assert narrow["totals"]["net_income"]==-200000 and narrow["patent_books"][0]["net_income"]==800000
             call("finance_tax_generate",{"op":"package-0001","from":"2025-01-01","to":"2025-12-31"})
             package=call("finance_tax_package",query="&id=package-0001")["package"]
             assert package["totals"]["net_income"]==800000 and len(package["sha256"])==64
@@ -62,6 +65,8 @@ with tempfile.TemporaryDirectory(prefix="klio-tax-") as tmp:
             q=j["estimates"][0]["quarters"][-1]
             assert q["gross_tax"]==15000 and q["minimum_annual_tax"]==100000 and q["before_adjustments"]==100000
             assert len(j["settings"])==2 and not j["official_ready"]
+            lim={x["year"]:x for x in j["psn_limits"]}
+            assert lim[2026]["limit"]==2000000000 and lim[2027]["limit"]==1500000000 and lim[2027]["previous"]==10000000
             call("finance_add",{"op":"manual-fixture-1","type":"income","date":today,"account":"bank","category":"sales","amount":"500","label":"Внешняя оплата"})
             j=call("finance_tax_report",query="&from="+today+"&to="+today)
             r=next(x for x in j["review"] if x["id"]=="manual-fixture-1")

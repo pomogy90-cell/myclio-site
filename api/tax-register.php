@@ -44,6 +44,7 @@ function tx_setting(array $s,array $b):array{
   foreach($s['entries'] as $r)if($r['date']>=$start)throw new InvalidArgumentException('Существуют проводки на дату нового режима. Требуется сверка.');
  }
  $p=['mode'=>$mode,'entity'=>$entity,'start'=>$start,'name'=>tx_text($b['name']??null),'inn'=>tx_digits($b['inn']??null,$entity==='ip'?'/^\d{12}$/D':'/^\d{10}$/D'),'oktmo'=>tx_digits($b['oktmo']??null,'/^(?:\d{8}|\d{11})$/D'),'ifns'=>tx_digits($b['ifns']??null,'/^\d{4}$/D'),'region'=>tx_text($b['region']??null),'basis'=>tx_text($b['basis']??null),'vat'=>tx_text($b['vat']??'',100,false),'okpo'=>tx_text($b['okpo']??'',12,false),'banks'=>tx_text($b['banks']??'',1000,false)];
+ if($s['settings']&&($last['inn']!==$p['inn']||$last['entity']!==$p['entity']))throw new InvalidArgumentException('Другой налогоплательщик требует отдельного регистра.');
  if($usn){
   $rate=fin_money($b['rate']??'');if($rate>3000)throw new InvalidArgumentException('Проверьте ставку УСН.');
   $p['rate']=$rate;$p['rate_basis']=tx_text($b['rate_basis']??null);

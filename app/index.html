@@ -247,9 +247,11 @@ if ('serviceWorker' in navigator) {
       
     </section>
 
+    <section class="screen" id="s-account"><h2 class="sec" style="margin-top:14px">Личный кабинет</h2><div id="klio-client-account"></div></section>
     <section class="screen" id="s-more">
       <h2 class="sec" style="margin-top:14px">Ещё</h2>
       <div class="menu">
+        <button class="mi" data-go="s-account"><span class="ic">●</span>Личный кабинет<span class="go">›</span></button>
         <button class="mi" data-go="s-reviews"><span class="ic"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="m12 2 3 6.6 7 .8-5.2 4.8 1.4 7L12 17.7 5.8 21.2l1.4-7L2 9.4l7-.8Z"/></svg></span>Отзывы<span class="go">›</span></button>
         <button class="mi" data-go="s-certs"><span class="ic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="4"/><path d="M12 8v13M5 12v9h14v-9M7.5 8a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8s1-5 4.5-5a2.5 2.5 0 0 1 0 5"/></svg></span>Сертификаты и абонементы<span class="go">›</span></button>
         
@@ -361,7 +363,7 @@ function refreshAppMasters(){return KlioBooking.refresh().then(()=>{[['#bChips',
 const PROF={get(){try{return JSON.parse(localStorage.getItem('klio_prof')||'{}')}catch(e){return{}}},set(p){try{localStorage.setItem('klio_prof',JSON.stringify(p))}catch(e){}}};
 function maskPhone(inp){if(!inp)return;inp.addEventListener('input',()=>{let d=inp.value.replace(/\D/g,'');if(d.startsWith('8'))d='7'+d.slice(1);if(d&&!d.startsWith('7'))d='7'+d;d=d.slice(0,11);let r='';if(d){r='+7';if(d.length>1)r+=' ('+d.slice(1,4);if(d.length>=4)r+=') '+d.slice(4,7);if(d.length>=7)r+='-'+d.slice(7,9);if(d.length>=9)r+='-'+d.slice(9,11);}inp.value=r;});}
 ['#bPhone','#shPhone','#aPhone'].forEach(s=>maskPhone($(s)));
-function fillProfile(){const p=PROF.get();if(p.n)['#bName','#shName','#aName'].forEach(s=>{if($(s))$(s).value=p.n});if(p.p)['#bPhone','#shPhone','#aPhone'].forEach(s=>{if($(s))$(s).value=p.p});}
+function fillProfile(){window.KlioClientAccount?.fill();}
 function localISO(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
 
 /* ---------- toast ---------- */
@@ -484,7 +486,7 @@ function sendForm(nameSel,phoneSel){
   const badN=n.length<2,badP=p.length<11;
   markErr($(nameSel),badN);markErr($(phoneSel),badP);
   if(badN||badP){toast(badN&&badP?'Заполните имя и телефон':badN?'Укажите имя':'Введите телефон полностью');return false;}
-  PROF.set(Object.assign(PROF.get(),{n,p:$(phoneSel).value}));
+  // Account profile is never stored in localStorage.
   return true;
 }
 const MES=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
@@ -497,7 +499,7 @@ function bookSum(chipBox,mBox,dSel,tSel){
   const tv=$(tSel).value;
   return '<b>'+escBooking(svc)+'</b><br>'+escBooking(m)+' · '+fmtDate($(dSel).value)+(tv?', '+tv:'');
 }
-const API=(location.protocol==='file:'?'https://test.ca904736.tw1.ru':'')+'/api/lead';
+const API='/api/lead.php';
 const RATING_URL=(location.protocol==='file:'?'https://test.ca904736.tw1.ru':'')+'/api/rating.json';
 /* рейтинг Яндекс.Карт: один файл на сервере, кэш 6 ч, при сбое остаются значения из вёрстки */
 function pluralN(n,f1,f2,f5){ n=Math.abs(n)%100; const d=n%10; if(n>10&&n<20) return f5; if(d>1&&d<5) return f2; if(d===1) return f1; return f5; }
@@ -580,7 +582,7 @@ async function postLeadApp(type, fields){
     const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type,fields,page:'app',ts:Date.now()}),signal:ctl.signal});
     clearTimeout(tm);
     const d=await r.json().catch(()=>({}));
-    return !!(r.ok&&d&&d.status==='accepted');
+    const ok=!!(r.ok&&d&&d.status==='accepted');if(ok)window.dispatchEvent(new Event('klio-client-booking-accepted'));return ok;
   }catch(e){return false;}
 }
 function bookFields(nameSel,phoneSel,chipBox,mBox,dSel,tSel){
@@ -629,6 +631,7 @@ syncContent();
 refreshAppMasters();
 </script>
 
+<script defer src="/account/client-sync-v18.js?v=8.1"></script>
 <script defer src="/account/loyalty-preview.js?v=5.2"></script>
 </body>
 </html>

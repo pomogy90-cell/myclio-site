@@ -95,10 +95,10 @@ jobs:
           packages: 'platforms;android-35 build-tools;34.0.0 platform-tools'
       - name: Configure client staging Firebase resources
         env:
-          KLIO_STAGING_FIREBASE_PROJECT_ID: ${{ vars.KLIO_STAGING_FIREBASE_PROJECT_ID }}
+          KLIO_STAGING_FIREBASE_PROJECT_ID: "klio-test-f6099"
           KLIO_STAGING_GOOGLE_SERVICES_JSON: ${{ secrets.KLIO_STAGING_GOOGLE_SERVICES_JSON }}
           KLIO_STAGING_CLIENT_GOOGLE_SERVICES_JSON: ${{ secrets.KLIO_STAGING_CLIENT_GOOGLE_SERVICES_JSON }}
-          KLIO_REQUIRE_STAGING_FCM: ${{ vars.KLIO_REQUIRE_STAGING_FCM }}
+          KLIO_REQUIRE_STAGING_FCM: "1"
         run: python3 scripts/firebase-client-resources.py client android/client-preview com.klio.salon.client.preview
       - name: Build isolated client APK with original Klio icon
         run: |
@@ -150,11 +150,11 @@ jobs:
       - name: Prepare actual role APK sources and isolated push tests
         env:
           ROLE: ${{ matrix.role }}
-          KLIO_STAGING_FIREBASE_PROJECT_ID: ${{ vars.KLIO_STAGING_FIREBASE_PROJECT_ID }}
+          KLIO_STAGING_FIREBASE_PROJECT_ID: "klio-test-f6099"
           KLIO_STAGING_GOOGLE_SERVICES_JSON: ${{ secrets.KLIO_STAGING_GOOGLE_SERVICES_JSON }}
           KLIO_STAGING_OWNER_GOOGLE_SERVICES_JSON: ${{ secrets.KLIO_STAGING_OWNER_GOOGLE_SERVICES_JSON }}
           KLIO_STAGING_EMPLOYEE_GOOGLE_SERVICES_JSON: ${{ secrets.KLIO_STAGING_EMPLOYEE_GOOGLE_SERVICES_JSON }}
-          KLIO_REQUIRE_STAGING_FCM: ${{ vars.KLIO_REQUIRE_STAGING_FCM }}
+          KLIO_REQUIRE_STAGING_FCM: "1"
         run: |
           set -euo pipefail
           # Network acceptance uses only the separately approved test vhost.

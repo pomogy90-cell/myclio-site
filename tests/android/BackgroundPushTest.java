@@ -45,6 +45,13 @@ public class BackgroundPushTest {
         assertNotNull(msg);
         assertEquals("klio_messages_v18",msg.getChannelId());
         assertEquals("comms",shadowOf(msg.contentIntent).getSavedIntent().getStringExtra("open"));
+        nm.cancel("message",18);
+        service.onMessageReceived(message("message",role,hash,now+60,"message"));
+        assertNull(shadowOf(nm).getNotification("message",18));
+        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS);
+        service.onMessageReceived(message("message",role,hash,now+60,"denied"));
+        assertNull(shadowOf(nm).getNotification("denied",18));
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS);
         service.onMessageReceived(message("call",role,hash,now+55,"call"));
         Notification ring=shadowOf(nm).getNotification("call:"+CALL,18);
         assertNotNull(ring);
@@ -56,10 +63,16 @@ public class BackgroundPushTest {
         assertNull(shadowOf(nm).getNotification("call:"+CALL,18));
         service.onMessageReceived(message("call",role,hash,now+55,"late"));
         assertNull(shadowOf(nm).getNotification("call:"+CALL,18));
+        String next="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        PushClient.bind(app,next);
+        service.onMessageReceived(message("message",role,hash,now+60,"old-device-binding"));
+        assertEquals(0,shadowOf(nm).getAllNotifications().size());
+        service.onMessageReceived(message("message",role,PushClient.digest(next),now+60,"new-device-binding"));
+        assertNotNull(shadowOf(nm).getNotification("new-device-binding",18));
         PushClient.clear(app);
         assertEquals(0,shadowOf(nm).getAllNotifications().size());
         service.onMessageReceived(message("message",role,hash,now+60,"after-logout"));
         assertEquals(0,shadowOf(nm).getAllNotifications().size());
-        System.out.println("PASS native background service "+role+": message, incoming call, deep link, end, late call, wrong role, expired binding and logout");
+        System.out.println("PASS native background service "+role+": message, incoming call, deep link, end, late call, wrong role, expired binding, duplicate after dismissal, permission denied, rotation and logout");
     }
 }

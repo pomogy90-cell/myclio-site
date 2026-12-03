@@ -29,6 +29,8 @@ jobs:
           python3 -m pip install playwright==1.51.0
           python3 -m playwright install --with-deps chromium
       - name: Client account site and app end-to-end
+        env:
+          KLIO_STAGE9: "1"
         run: python3 tests/client-sync.py
       - name: Cross-channel, CRM recovery and real WebRTC audio integration
         env:
@@ -78,21 +80,21 @@ jobs:
           PROJECT=android/client-preview
           mkdir -p "$PROJECT/app/src/main/res/drawable"
           cp app/icon-192.png "$PROJECT/app/src/main/res/drawable/ic_launcher.png"
-          gradle -p "$PROJECT" --no-daemon :app:assembleDebug :app:lintDebug
+          gradle -p "$PROJECT" --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
       - name: Verify package and signature
         run: |
           set -euo pipefail
           mkdir -p dist
-          cp android/client-preview/app/build/outputs/apk/debug/app-debug.apk dist/Klio-Client-V18-Step8.apk
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose dist/Klio-Client-V18-Step8.apk
-          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging dist/Klio-Client-V18-Step8.apk > dist/package.txt
+          cp android/client-preview/app/build/outputs/apk/debug/app-debug.apk dist/Klio-Client-V18-Step9.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose dist/Klio-Client-V18-Step9.apk
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging dist/Klio-Client-V18-Step9.apk > dist/package.txt
           grep -F "package: name='com.klio.salon.client.preview'" dist/package.txt
           sha256sum dist/*.apk > dist/SHA256SUMS.txt
           git rev-parse HEAD > dist/source-revision.txt
-          echo 'Test HTTPS shell; stage 8 backend not deployed. No live Firebase.' > dist/status.txt
+          echo 'Test HTTPS shell; stage 9 backend not deployed. No live Firebase.' > dist/status.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Klio-client-V18-Step8
+          name: Klio-client-V18-Step9
           path: dist/
           if-no-files-found: error
           retention-days: 14
@@ -139,6 +141,7 @@ jobs:
               cp img/klio-logo-200.jpg "$PROJECT/app/src/main/res/drawable/ic_launcher.jpg"
             fi
           fi
+          cp android/stage9-push/KlioPushService.java native-source/android/push-common/KlioPushService.java
           python3 native-source/android/push-common/configure.py "$ROLE" "$PROJECT" "$PACKAGE"
           mkdir -p "$PROJECT/app/src/test/java/ru/klio/push"
           cp tests/android/BackgroundPushTest.java "$PROJECT/app/src/test/java/ru/klio/push/"
@@ -160,16 +163,16 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          cp "$PROJECT/app/build/outputs/apk/debug/app-debug.apk" "dist/Klio-$ROLE-V18-Step7-technical.apk"
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose "dist/Klio-$ROLE-V18-Step7-technical.apk"
-          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "dist/Klio-$ROLE-V18-Step7-technical.apk" > dist/package.txt
+          cp "$PROJECT/app/build/outputs/apk/debug/app-debug.apk" "dist/Klio-$ROLE-V18-Step9-technical.apk"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose "dist/Klio-$ROLE-V18-Step9-technical.apk"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "dist/Klio-$ROLE-V18-Step9-technical.apk" > dist/package.txt
           grep -F "package: name='$PACKAGE'" dist/package.txt
           sha256sum dist/*.apk > dist/SHA256SUMS.txt
           echo 'No live Firebase configuration; synthetic background notification tests only' > dist/firebase-status.txt
           git rev-parse HEAD > dist/source-revision.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Klio-step7-${{ matrix.role }}-technical
+          name: Klio-step9-${{ matrix.role }}-technical
           path: dist/
           if-no-files-found: error
           retention-days: 14

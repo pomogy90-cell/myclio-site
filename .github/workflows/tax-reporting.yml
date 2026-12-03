@@ -1,0 +1,63 @@
+name: CLIO tax reporting integration
+on:
+  push:
+    branches: [feature/v18-step9-tax-reporting]
+permissions:
+  contents: read
+jobs:
+  availability:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: PHP runtime
+        run: |
+          if ! php -r 'exit(extension_loaded("pdo_sqlite") && extension_loaded("mbstring") ? 0 : 1);'; then
+            sudo apt-get update
+            sudo apt-get install -y php-cli php-sqlite3 php-mbstring
+          fi
+      - name: PHP syntax
+        run: |
+          for f in api/booking-availability.php api/availability.php api/manage.php api/employee-live.php api/lead-contract.php api/lead.php api/lead-status.php api/crm-link.php api/event-log.php api/push-routing.php api/push-outbox.php api/push-worker.php api/fcm-push.php api/comms.php api/call-state.php api/loyalty.php api/loyalty-quote.php api/client-profile.php api/client-account.php admin/client-profile.php api/access.php api/finance.php api/tax-register.php admin/index.php; do php -l "$f" || exit 1; done
+      - name: Management JavaScript syntax
+        run: node --check employee/employee.js && node --check manage/manage.js && node --check admin/lead-live.js && node --check account/loyalty-preview.js && node --check account/client-sync-v18.js && node --check comms/comms.js && node --check manage/finance.js
+      - name: Step 1 regression
+        run: python3 tests/lead-client-identity.py
+      - name: Step 2 regression
+        run: python3 tests/lead-booking-contract.py
+      - name: Install browser runner
+        run: |
+          python3 -m pip install playwright==1.51.0
+          python3 -m playwright install --with-deps chromium
+      - name: Tax register and owner browser integration
+        run: python3 tests/tax-reporting.py
+      - name: Client account site and app end-to-end
+        env:
+          KLIO_STAGE9: "1"
+        run: python3 tests/client-sync.py
+      - name: Cross-channel, CRM recovery and real WebRTC audio integration
+        env:
+          KLIO_BROWSER_COMMS: "1"
+          KLIO_STAGE9: "1"
+        run: python3 tests/cross-channel.py
+      - name: TURN relay-only bidirectional audio (isolated coturn)
+        env:
+          KLIO_BROWSER_COMMS: "1"
+          KLIO_RELAY_ONLY: "1"
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq coturn
+          export KLIO_TURN_URL='turn:127.0.0.1:34789?transport=udp'
+          export KLIO_TURN_SECRET="$(openssl rand -hex 32)"
+          turnserver -n --no-cli --no-tls --no-dtls --use-auth-secret --static-auth-secret="$KLIO_TURN_SECRET" --realm=klio.test --listening-ip=127.0.0.1 --relay-ip=127.0.0.1 --allow-loopback-peers --listening-port=34789 --min-port=49160 --max-port=49220 --fingerprint --log-file=/dev/null --no-stdout-log &
+          TURN_PID=$!
+          trap 'kill "$TURN_PID" 2>/dev/null || true' EXIT
+          sleep 1
+          kill -0 "$TURN_PID"
+          python3 tests/cross-channel.py
+      - name: Admin panel browser integration
+        run: python3 tests/admin-panel-live.py
+      - name: Coupon quote, reserve, release and consume HTTP integration
+        run: python3 tests/loyalty.py
+      - name: Owner and administrator browser integration
+        run: python3 tests/owner-sync.py

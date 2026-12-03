@@ -90,8 +90,8 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           cp "$PROJECT/app/build/outputs/apk/debug/app-debug.apk" "dist/Klio-owner-V18-Step6.apk"
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose "dist/Klio-$ROLE-V18-Push-Calls.apk"
-          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "dist/Klio-$ROLE-V18-Push-Calls.apk" > dist/package.txt
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose "dist/Klio-owner-V18-Step6.apk"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "dist/Klio-owner-V18-Step6.apk" > dist/package.txt
           grep -F "package: name='$PACKAGE'" dist/package.txt
           if [ -f "$PROJECT/app/src/main/res/values/klio_staging_firebase.xml" ]; then echo configured; else echo 'NOT CONFIGURED: FCM inactive'; fi > dist/firebase-status.txt
           if [ "$ROLE" = owner ]; then

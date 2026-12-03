@@ -38,3 +38,77 @@ jobs:
         run: python3 tests/loyalty.py
       - name: Owner and administrator browser integration
         run: python3 tests/owner-sync.py
+
+  native-background:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [owner, employee]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 2136065cee4fd563a43ca8308b9b5ce3e6d07144
+          path: native-source
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;34.0.0 platform-tools'
+      - name: Prepare actual role APK sources and isolated push tests
+        env:
+          ROLE: ${{ matrix.role }}
+        run: |
+          set -euo pipefail
+          if [ "$ROLE" = owner ]; then
+            for f in app/manage.html manage/manage.js manage/manage.css manage/finance.js manage/finance.css comms/comms.js comms/comms.css app/photo.js app/profile.css booking-catalog.js img/klio-logo-200.jpg; do
+              cp "$f" "native-source/$f"
+            done
+            (cd native-source && python3 android/manage-preview/prepare.py && python3 android/push-common/owner-patch.py)
+            PROJECT=native-source/android/manage-preview/project
+            PACKAGE=com.klio.salon.manage.ownerpreview
+          else
+            PROJECT=native-source/android/klio-employee-preview
+            PACKAGE=com.klio.salon.employee.preview
+          fi
+          python3 native-source/android/push-common/configure.py "$ROLE" "$PROJECT" "$PACKAGE"
+          mkdir -p "$PROJECT/app/src/test/java/ru/klio/push"
+          cp tests/android/BackgroundPushTest.java "$PROJECT/app/src/test/java/ru/klio/push/"
+          cat >> "$PROJECT/app/build.gradle" <<'EOF'
+          android { testOptions { unitTests.includeAndroidResources = true } }
+          dependencies {
+            testImplementation 'junit:junit:4.13.2'
+            testImplementation 'org.robolectric:robolectric:4.14.1'
+          }
+          tasks.withType(Test).configureEach { testLogging { events 'passed', 'failed', 'skipped'; showStandardStreams = true } }
+          EOF
+          echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
+          echo "PACKAGE=$PACKAGE" >> "$GITHUB_ENV"
+      - name: Execute native background service tests and build role APK
+        run: gradle -p "$PROJECT" --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+      - name: Verify APK and publish test artifact
+        env:
+          ROLE: ${{ matrix.role }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp "$PROJECT/app/build/outputs/apk/debug/app-debug.apk" "dist/Klio-$ROLE-V18-Step7-technical.apk"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose "dist/Klio-$ROLE-V18-Step7-technical.apk"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "dist/Klio-$ROLE-V18-Step7-technical.apk" > dist/package.txt
+          grep -F "package: name='$PACKAGE'" dist/package.txt
+          sha256sum dist/*.apk > dist/SHA256SUMS.txt
+          echo 'No live Firebase configuration; synthetic background notification tests only' > dist/firebase-status.txt
+          git rev-parse HEAD > dist/source-revision.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Klio-step7-${{ matrix.role }}-technical
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14

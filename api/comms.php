@@ -55,6 +55,13 @@ try {
         $db->prepare('INSERT OR REPLACE INTO phones VALUES(?,?)')->execute([$id,$data]); reply(['ok'=>true]);
     }
     $dest=$b['to']??''; if (!isset($contacts[$dest])) reply(['error'=>'Контакт недоступен'],403);
+    if($kind==='heartbeat'){
+        if(!is_array($data)||!is_string($data['call']??null))reply(['error'=>'Некорректный вызов'],400);
+        $q=$db->prepare("UPDATE calls_v18 SET expires=? WHERE call_id=? AND state='answered' AND expires>? AND ((caller=? AND callee=?) OR (caller=? AND callee=?))");
+        $q->execute([time()+90,$data['call'],time(),$id,$dest,$dest,$id]);
+        if(!$q->rowCount())reply(['error'=>'Вызов уже завершён'],409);
+        reply(['ok'=>true]);
+    }
     if ($kind==='message') {
         if (!is_string($data) || trim($data)==='' || strlen($data)>8000) reply(['error'=>'Проверьте текст'],400);
     } else {

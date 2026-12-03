@@ -33,7 +33,7 @@ function kc_transition(PDO $db,string $from,string $to,string $kind,array $data,
     if(!in_array($row['state'],['ringing','answered'],true)||$row['expires']<=$now)return kc_error('Вызов уже завершён');
     if($kind==='answer'){
         if($row['state']!=='ringing'||$row['callee']!==$from)return kc_error('Ответ на вызов недоступен');
-        kc_q($db,"UPDATE calls_v18 SET state='answered',expires=? WHERE call_id=?",[$now+14400,$call]);
+        kc_q($db,"UPDATE calls_v18 SET state='answered',expires=? WHERE call_id=?",[$now+90,$call]);
     }elseif($kind==='end'){
         kc_q($db,"UPDATE calls_v18 SET state='ended',expires=? WHERE call_id=?",[$now,$call]);
     }elseif($kind==='ice'){

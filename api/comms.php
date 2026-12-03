@@ -44,7 +44,8 @@ try {
             $user=(time()+3600).':'.$id;
             $ice[]=['urls'=>getenv('KLIO_TURN_URL'),'username'=>$user,'credential'=>base64_encode(hash_hmac('sha1',$user,getenv('KLIO_TURN_SECRET'),true))];
         }
-        reply(['me'=>$id,'contacts'=>array_values($contacts),'events'=>$initial?array_reverse($rows):$rows,'ice'=>$ice]);
+        $active=kc_q($db,"SELECT call_id,state FROM calls_v18 WHERE (caller=? OR callee=?) AND state IN ('ringing','answered') AND expires>?",[$id,$id,time()])->fetchAll(PDO::FETCH_KEY_PAIR);
+        reply(['me'=>$id,'contacts'=>array_values($contacts),'events'=>$initial?array_reverse($rows):$rows,'ice'=>$ice,'active_calls'=>(object)$active]);
     }
     if ($_SERVER['REQUEST_METHOD']!=='POST') reply(['error'=>'Метод'],405);
     $raw=file_get_contents('php://input',false,null,0,65537);

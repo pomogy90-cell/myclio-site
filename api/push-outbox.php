@@ -39,6 +39,14 @@ function kp_outbox_claim(PDO $db,int $now):?array{
         $db->exec('COMMIT');return $row?:null;
     }catch(Throwable $e){$db->exec('ROLLBACK');throw $e;}
 }
+function kp_call_still_ringing(array $ev,int $now):bool{
+    if(($ev['obj']??'')!=='comms'||($ev['type']??'')!=='call_offer')return true;
+    $path=dirname(__DIR__,2).'/.clio-comms-staging-'.substr(hash('sha256',__DIR__),0,16).'/messages.sqlite';
+    if(!is_file($path))return false;
+    $d=new PDO('sqlite:'.$path,null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::SQLITE_ATTR_OPEN_FLAGS=>PDO::SQLITE_OPEN_READONLY]);
+    $d->exec('PRAGMA busy_timeout=3000;PRAGMA query_only=ON;');
+    return (bool)kp_outbox_q($d,"SELECT 1 FROM calls_v18 WHERE call_id=? AND callee=? AND state='ringing' AND expires>?",[$ev['call_id']??'',$ev['recipient']??'',$now])->fetchColumn();
+}
 function kp_outbox_drain(PDO $db,callable $send,int $now,int $limit=12):array{
     $stats=['accepted'=>0,'retry'=>0,'failed'=>0,'expired'=>0,'revoked'=>0];
     $stats['expired']=kp_outbox_q($db,"UPDATE delivery SET state='expired',lease='' WHERE state IN ('pending','retry','sending') AND expires<=?",[$now])->rowCount();
@@ -49,6 +57,7 @@ function kp_outbox_drain(PDO $db,callable $send,int $now,int $limit=12):array{
             if(hash_equals($row['device_hash'],hash('sha256',$device))&&hash_equals($row['binding'],$p['binding'])){$match=$p;$token=$device;break;}
         }
         $state='revoked';$code=0;$due=$clock;
+        if($match&&!kp_call_still_ringing($ev,$clock)){$state='expired';$match=null;}
         if($match){
             $match['expires']=(string)$row['expires'];
             // Retry only within original TTL; native receiver deduplicates event_id.

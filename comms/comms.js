@@ -59,7 +59,7 @@
       const saved=token,initial=cursor===undefined,data=await api();if(saved!==account())return;
       identity=data.me;contacts=data.contacts;ice=data.ice;cursor??=0;
       const ended=new Set(data.events.filter(e=>e.kind==='end').map(e=>JSON.parse(e.payload).call));
-      for(const e of data.events){cursor=Math.max(cursor,+e.id);if(e.kind!=='message'&&ended.has(JSON.parse(e.payload).call)&&initial)continue;await handle(e,initial);}
+      for(const e of data.events){cursor=Math.max(cursor,+e.id);if(e.kind!=='message'){const cid=JSON.parse(e.payload).call;if(initial&&(ended.has(cid)||!data.active_calls?.[cid]))continue;if(e.kind==='offer'&&data.active_calls?.[cid]!=='ringing')continue;}await handle(e,initial);}
       if(call&&pc?.connectionState==='connected'&&Date.now()-heartbeatAt>25000){const active=call;try{await signal('heartbeat');heartbeatAt=Date.now();}catch(e){if(call===active&&[401,403,409].includes(e.status))end();}}
       if(disconnectedAt&&Date.now()-disconnectedAt>20000)stop().catch(end);
       render();

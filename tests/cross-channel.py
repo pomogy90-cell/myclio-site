@@ -333,6 +333,43 @@ ka_create($o,['login'=>'other-fixture','password'=>getenv('FIX_OTHER'),'name'=>'
         assert signal(emp,a["me"],"end",{"call":call})["ok"]
         assert {"offer","answer","ice","end"}<={x["kind"] for x in contacts(admin)["events"]}
         print("PASS bidirectional messages and call signaling (not actual audio)",flush=True)
+        if os.environ.get("KLIO_STAGE9")=="1":
+            import uuid, sqlite3, hashlib
+            call2=str(uuid.uuid4()); unrelated=str(uuid.uuid4())
+            signal(emp,o["me"],"answer",{"call":unrelated,"sdp":"unexpected"},404)
+            first=signal(owner,e["me"],"offer",{"call":call2,"sdp":"offer fixture"})
+            dup=signal(owner,e["me"],"offer",{"call":call2,"sdp":"offer fixture"})
+            assert first["id"]==dup["id"] and dup["replayed"]
+            signal(admin,e["me"],"offer",{"call":str(uuid.uuid4()),"sdp":"busy"},409)
+            signal(admin,e["me"],"end",{"call":call2},403)
+            signal(owner,e["me"],"answer",{"call":call2,"sdp":"wrong direction"},409)
+            signal(emp,o["me"],"ice",{"call":call2,"candidate":{"candidate":"before answer"}},409)
+            signal(emp,o["me"],"answer",{"call":call2,"sdp":"valid answer"})
+            assert contacts(emp)["active_calls"][call2]=="answered"
+            signal(emp,o["me"],"heartbeat",{"call":call2})
+            signal(emp,o["me"],"end",{"call":call2})
+            signal(owner,e["me"],"ice",{"call":call2,"candidate":{"candidate":"late"}},409)
+            signal(owner,e["me"],"heartbeat",{"call":call2},409)
+            assert call2 not in contacts(emp)["active_calls"]
+            expired=str(uuid.uuid4())
+            signal(owner,e["me"],"offer",{"call":expired,"sdp":"expired"})
+            dbpath=site.parent/(".clio-comms-staging-"+hashlib.sha256(str(site/"api").encode()).hexdigest()[:16])/"messages.sqlite"
+            with sqlite3.connect(dbpath) as d:d.execute("UPDATE calls_v18 SET expires=? WHERE call_id=?",(int(time.time())-1,expired))
+            signal(emp,o["me"],"answer",{"call":expired,"sdp":"late"},409)
+            assert expired not in contacts(emp)["active_calls"]
+            racing=[(owner,o["me"],e["me"]),(admin,a["me"],e["me"])]
+            def race(entry):
+                tok,src,dest=entry;cid=str(uuid.uuid4())
+                try:return (tok,dest,cid,signal(tok,dest,"offer",{"call":cid,"sdp":"race"}))
+                except AssertionError as ex:
+                    assert ex.args[0][1]==409;return None
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                rs=list(pool.map(race,racing))
+            assert sum(v is not None for v in rs)==1
+            tok,dest,cid,_=next(v for v in rs if v)
+            signal(tok,dest,"end",{"call":cid})
+            print("PASS stage9 call state: duplicate, foreign call, busy, wrong answer, late signals, expiry, heartbeat, concurrent offer",flush=True)
+
         # Exercise the actual application JS and the real localhost signaling API.
         # The receiver is closed until the call has already been placed.
         if os.environ.get("KLIO_BROWSER_COMMS")=="1":
@@ -406,10 +443,50 @@ ka_create($o,['login'=>'other-fixture','password'=>getenv('FIX_OTHER'),'name'=>'
         assert set(t)=={devices["employee"]} and t[devices["employee"]]["kind"]=="call" and t[devices["employee"]]["call_id"]==call
         assert "secret test content" not in json.dumps(t) and t[devices["employee"]]["open"]=="comms"
         assert set(targets({"obj":"comms","type":"message","recipient":o["me"],"oid":"54"}))=={devices["owner"]}
+        if os.environ.get("KLIO_STAGE9")=="1":
+            # Exercise the production queue and envelope using only a synthetic HTTP transport.
+            fixture=r"""
+            require 'api/fcm-push.php';
+            $v=json_decode(stream_get_contents(STDIN),true);$db=kp_outbox_db();$now=time();
+            $assert=function($ok,$label){if(!$ok)throw new RuntimeException($label);};
+            $ev=['obj'=>'comms','type'=>'message','recipient'=>$v['owner'],'oid'=>'90001','t'=>$now,'info'=>'private content'];
+            $assert(kp_outbox_enqueue($db,$ev,$now)===1,'enqueue');
+            $assert(kp_outbox_enqueue($db,$ev,$now)===0,'dedupe');
+            $send=function($token,$p,$clock)use($v,$assert){
+                $m=fcm_envelope($token,$p,$clock)['message'];
+                $assert($token===$v['device'],'recipient');
+                $assert($m['data']['role']==='owner'&&!isset($m['notification'])&&$m['android']['priority']==='HIGH','envelope');
+                $assert(strpos(json_encode($m),'private content')===false,'private payload');
+                $assert((int)$m['android']['ttl']>0,'ttl');
+                return [503,''];
+            };
+            $a=kp_outbox_drain($db,$send,$now);$assert($a['retry']===1,'retry');
+            $a=kp_outbox_drain($db,function(){throw new RuntimeException('early retry');},$now);$assert(array_sum($a)===0,'backoff');
+            $a=kp_outbox_drain($db,fn($t,$p,$n)=>[200,'synthetic provider accepted'],$now+6);
+            $assert($a['accepted']===1,'accept');
+            $assert(kp_outbox_enqueue($db,$ev,$now+7)===0,'no duplicate accepted');
+            $ev['oid']='90002';kp_outbox_enqueue($db,$ev,$now);
+            $a=kp_outbox_drain($db,fn()=>[400,'invalid'],$now+8);$assert($a['failed']===1,'permanent failure');
+            $ev['oid']='90003';$ev['type']='call_end';$ev['call_id']='12345678-1234-1234-1234-123456789abc';$ev['t']=$now-56;
+            $assert(kp_outbox_enqueue($db,$ev,$now)===0,'expired call end');
+            $ev['oid']='90004';$ev['type']='call_offer';$ev['t']=$now;$ev['recipient']=$v['employee'];
+            $assert(kp_outbox_enqueue($db,$ev,$now)===1,'queued ended offer');
+            $a=kp_outbox_drain($db,function(){throw new RuntimeException('stale offer sent');},$now);$assert($a['expired']===1,'ended call suppressed');
+            $ev=['obj'=>'comms','type'=>'message','recipient'=>$v['employee'],'oid'=>'90005','t'=>$now];
+            kp_outbox_enqueue($db,$ev,$now);
+            echo "PASS stage9 FCM mock: envelope, private payload, retry and backoff, deduplication, permanent failure, expired and canceled calls\n";
+            """;
+            out=subprocess.check_output(["php","-r",fixture],cwd=site,input=json.dumps({"owner":o["me"],"employee":e["me"],"device":devices["owner"]}).encode())
+            print(out.decode().strip(),flush=True)
+
         assert manage("push_unregister",other,{"fcm":devices["employee"]})["ok"]
         assert devices["employee"] in targets({"obj":"comms","type":"message","recipient":e["me"],"oid":"55"})
         assert manage("push_register",other,{"fcm":devices["employee"]})["ok"]
         assert not targets({"obj":"comms","type":"message","recipient":e["me"],"oid":"56"})
+        if os.environ.get("KLIO_STAGE9")=="1":
+            fixture="require 'api/fcm-push.php'; $s=kp_outbox_drain(kp_outbox_db(),function(){throw new RuntimeException('revoked delivery');},time()+10); if($s['revoked']!==1)exit(1); echo 'PASS stage9 outbox revalidates device binding before retry';"
+            print(subprocess.check_output(["php","-r",fixture],cwd=site).decode(),flush=True)
+
         assert manage("logout",other,{})["ok"]
         assert not targets({"obj":"comms","type":"message","recipient":b["me"],"oid":"57"})
         print("PASS FCM routing by role and master, direct call recipient, logout, device rebinding, private payload",flush=True)

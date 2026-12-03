@@ -58,7 +58,8 @@ function kp_client_session_hash($hash):?array{
     $u=$q->fetch();return $u?['id'=>$u['id'],'role'=>'client','active'=>true,'reminders'=>(bool)$u['reminders'],'token_hash'=>$hash]:null;
 }
 function kp_client_recipient(array $ev):?string{
-    if(($ev['obj']??'')!=='booking'||!in_array($ev['type']??'',['create','cancel','delete','reschedule','return'],true))return null;
+    $obj=$ev['obj']??'';
+    if($obj!=='client_reminder'&&($obj!=='booking'||!in_array($ev['type']??'',['create','cancel','delete','reschedule','return'],true)))return null;
     $id=$ev['client_id']??$ev['snap']['client_id']??$ev['after']['client_id']??$ev['before']['client_id']??null;
     return is_string($id)&&preg_match('/^[a-f0-9]{32}$/D',$id)?$id:null;
 }
@@ -66,7 +67,7 @@ function kp_can_receive($u,$ev) {
     if(empty($u['active']))return false;
     $role=$u['role']??'';
     $obj=$ev['obj']??'';
-    if($role==='client')return $u['id']===kp_client_recipient($ev);
+    if($role==='client')return $u['id']===kp_client_recipient($ev)&&($obj!=='client_reminder'||(!empty($u['reminders'])&&kp_reminder_current($ev,time())));
     if($obj==='comms')return isset($ev['recipient'])&&$u['id']===$ev['recipient'];
     if($role==='owner')return in_array($obj,['booking','lead','cash','access','finance'],true);
     if($role==='administrator')return in_array($obj,['booking','lead'],true);
@@ -76,8 +77,8 @@ function kp_can_receive($u,$ev) {
 function kp_payload($ev,$u,$binding) {
     $type=(string)($ev['type']??'event');$obj=$ev['obj']??'';
     if($u['role']==='client'){
-        $title=match($type){'create'=>'Запись подтверждена','cancel','delete'=>'Запись отменена','reschedule'=>'Время записи изменено','return'=>'Запись восстановлена',default=>'КЛИО · обновление'};
-        return ['title'=>$title,'body'=>'Откройте личный кабинет для просмотра.','kind'=>'event','type'=>$type,'open'=>'account','role'=>'client','binding'=>$binding,'event_id'=>'event:'.($ev['seq']??'0'),'call_id'=>'','expires'=>(string)((int)($ev['t']??time())+86400)];
+        $title=match($type){'create'=>'Запись подтверждена','cancel','delete'=>'Запись отменена','reschedule'=>'Время записи изменено','return'=>'Запись восстановлена','reminder'=>'Напоминание о посещении',default=>'КЛИО · обновление'};
+        return ['title'=>$title,'body'=>'Откройте личный кабинет для просмотра.','kind'=>'event','type'=>$type,'open'=>'account','role'=>'client','binding'=>$binding,'event_id'=>$obj==='client_reminder'?'reminder:'.$ev['reminder_key']:'event:'.($ev['seq']??'0'),'call_id'=>'','expires'=>(string)($obj==='client_reminder'?(int)$ev['appointment']:((int)($ev['t']??time())+86400))];
     }
     $kind=$obj==='comms'?($type==='call_offer'?'call':($type==='call_end'?'call_end':'message')):'event';
     $title=$kind==='call'?'Входящий звонок КЛИО':($kind==='message'?'Новое сообщение КЛИО':($kind==='call_end'?'Звонок завершён':'КЛИО · обновление'));
@@ -97,4 +98,21 @@ function kp_targets($ev) {
         $out[$fcm]=kp_payload($ev,$u,$row['token_hash']);
     }
     return $out;
+}
+
+/* Only an opt-in reminder for a current confirmed future booking can be routed. */
+function kp_reminder_time(array $it):int{
+    if(!empty($it['deleted'])||!empty($it['done'])||!empty($it['state']))return 0;
+    $d=(string)($it['date']??'').' '.(string)($it['start']??'');
+    $dt=DateTimeImmutable::createFromFormat('!Y-m-d H:i',$d,new DateTimeZone('Europe/Moscow'));
+    return $dt&&$dt->format('Y-m-d H:i')===$d?$dt->getTimestamp():0;
+}
+function kp_reminder_current(array $ev,int $now):bool{
+    $at=(int)($ev['appointment']??0);
+    if($at<=$now||$at>$now+86400||!is_string($ev['oid']??null)||!is_string($ev['reminder_key']??null))return false;
+    $book=kp_read(__DIR__.'/data/bookings.json');
+    foreach($book['items']??[] as $it)if(($it['id']??null)===$ev['oid']&&($it['client_id']??null)===($ev['client_id']??null)){
+        return kp_reminder_time($it)===$at&&hash_equals(hash('sha256',$it['id'].'|'.$at),$ev['reminder_key']);
+    }
+    return false;
 }

@@ -11,7 +11,7 @@ function kp_outbox_db():PDO{
 }
 function kp_outbox_q(PDO $db,string $sql,array $args=[]):PDOStatement{$s=$db->prepare($sql);$s->execute($args);return $s;}
 function kp_outbox_event(array $ev):array{
-    $e=array_intersect_key($ev,array_flip(['obj','type','seq','oid','recipient','t','call_id']));
+    $e=array_intersect_key($ev,array_flip(['obj','type','seq','oid','recipient','t','call_id','reminder_key','appointment']));
     // Only routing identifiers retained, never customer name, phone, message body or financial data.
     $e['master_ids']=kp_event_masters($ev);
     if($client=kp_client_recipient($ev))$e['client_id']=$client;
@@ -19,8 +19,8 @@ function kp_outbox_event(array $ev):array{
 }
 function kp_outbox_enqueue(PDO $db,array $ev,int $now):int{
     $e=kp_outbox_event($ev);$count=0;
-    $key=($e['obj']??'')==='comms'?'comms:'.($e['oid']??''):'event:'.($e['seq']??'');
-    if(!preg_match('/^(comms|event):[1-9][0-9]*$/D',$key))throw new InvalidArgumentException('Missing durable event identity');
+    $key=($e['obj']??'')==='client_reminder'?'reminder:'.($e['reminder_key']??''):(($e['obj']??'')==='comms'?'comms:'.($e['oid']??''):'event:'.($e['seq']??''));
+    if(!preg_match('/^(?:(comms|event):[1-9][0-9]*|reminder:[a-f0-9]{64})$/D',$key))throw new InvalidArgumentException('Missing durable event identity');
     foreach(kp_targets($e) as $token=>$payload){
         $expiry=(int)$payload['expires'];if($expiry<=$now)continue;
         $device=hash('sha256',$token);$binding=$payload['binding'];$id=hash('sha256',$key.'|'.$device.'|'.$binding);
@@ -75,4 +75,14 @@ function kp_outbox_drain(PDO $db,callable $send,int $now,int $limit=12):array{
         if(kp_outbox_q($db,"UPDATE delivery SET state=?,due=?,lease='',http=? WHERE id=? AND lease=?",[$state,$due,$code,$row['id'],$row['lease']])->rowCount())$stats[$state]++;
     }
     return $stats;
+}
+
+function kp_enqueue_reminders(PDO $db,int $now):int{
+    $book=kp_read(__DIR__.'/data/bookings.json');$count=0;
+    foreach($book['items']??[] as $it){
+        $cid=$it['client_id']??null;$at=kp_reminder_time($it);$id=$it['id']??null;
+        if(!$at||$at<=$now||$at>$now+86400||!is_string($id)||!is_string($cid)||!preg_match('/^[a-f0-9]{32}$/D',$cid))continue;
+        $count+=kp_outbox_enqueue($db,['obj'=>'client_reminder','type'=>'reminder','oid'=>$id,'client_id'=>$cid,'appointment'=>$at,'reminder_key'=>hash('sha256',$id.'|'.$at),'t'=>$now],$now);
+    }
+    return $count;
 }

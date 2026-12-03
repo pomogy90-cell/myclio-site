@@ -67,7 +67,8 @@ jobs:
       - name: Coupon quote, reserve, release and consume HTTP integration
         run: python3 tests/loyalty.py
       - name: Owner and administrator browser integration
-        run: python3 tests/owner-sync.py      - name: Publish synthetic-data visual acceptance
+        run: python3 tests/owner-sync.py
+      - name: Publish synthetic-data visual acceptance
         uses: actions/upload-artifact@v4
         with:
           name: Klio-V18-RC-visual-review

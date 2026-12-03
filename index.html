@@ -794,11 +794,11 @@ function getUtm(){
   }catch(e){ return {}; }
 }
 function postLead(type, f){
-  var payload = JSON.stringify({type:type, fields:f, utm:getUtm(), page:location.hash||'#page-main', ts:Date.now()});
+  var payload = JSON.stringify({type:type, fields:f, utm:getUtm(), page:location.hash||'#page-main', ts:Date.now(), request_id:window.KlioClientAccount?.keyFor(type,f)});
   try{
     var ctl = new AbortController(); var tm = setTimeout(function(){ ctl.abort(); }, 8000);
     return fetch(LEAD_ENDPOINT, {method:'POST', headers:{'Content-Type':'application/json'}, body:payload, signal:ctl.signal})
-      .then(function(r){ clearTimeout(tm); return r.json().then(function(d){ return {ok: !!(r.ok && d && d.status==='accepted')}; }).catch(function(){ return {ok:false}; }); })
+      .then(function(r){ clearTimeout(tm); return r.json().then(function(d){ var ok=!!(r.ok && d && d.status==='accepted');if(ok)window.KlioClientAccount?.accepted(type,f);if(r.status===401)window.KlioClientAccount?.refresh(true);return {ok:ok}; }).catch(function(){ return {ok:false}; }); })
       .catch(function(){ clearTimeout(tm); return {ok:false}; });
   }catch(e){ return Promise.resolve({ok:false}); }
 }
@@ -819,7 +819,6 @@ function wireLead(formId, type, getFields, pdId, okEl, goalName, onOk){
     postLead(type, f).then(function(res){
       btn.disabled = false; btn.textContent = old;
       if(res.ok){
-        window.dispatchEvent(new Event('klio-client-booking-accepted'));
         goal(goalName); /* цель — только при подтверждённой сервером отправке */
         form.style.display = 'none';
         if(okEl) okEl.style.display = 'block';

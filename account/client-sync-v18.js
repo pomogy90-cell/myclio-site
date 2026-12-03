@@ -12,6 +12,9 @@ root.append(css);
 const view=document.createElement('div');view.className='wrap';root.append(view);
 let snapshot=null,gifts=null,tab='home',mode='login',busy=false,epoch=0,pending=null,loaded=false,errorText='';
 const ids=['zapis','bk','ct','cert','b','sh','a'];
+const requestKeys=new Map();
+function keyFor(type,fields){const k=JSON.stringify([snapshot?.client?.id||'guest',type,fields]);if(!requestKeys.has(k)){if(requestKeys.size>=32)requestKeys.delete(requestKeys.keys().next().value);requestKeys.set(k,crypto.randomUUID());}return requestKeys.get(k);}
+function accepted(type,fields){requestKeys.delete(JSON.stringify([snapshot?.client?.id||'guest',type,fields]));window.dispatchEvent(new Event('klio-client-booking-accepted'));}
 const labels={pending_confirmation:'Ожидает подтверждения',confirmed:'Подтверждена',planned:'Подтверждена',completed:'Услуга оказана',canceled:'Отменена',noshow:'Неявка',deleted:'Удалена',processed:'Обработана',active:'Доступен',reserved:'Закреплён за записью',used:'Использован',expired:'Истёк'};
 const services=[['hair','Парикмахерский зал'],['manicure','Маникюр'],['pedicure','Педикюр'],['massage','Массаж'],['cosmetology','Косметология'],['brows','Макияж и брови'],['tan','Солярий'],['spa','СПА']];
 const visible=()=>native?host.closest('.screen')?.classList.contains('active'):location.hash==='#page-account';
@@ -37,9 +40,9 @@ function fill(){
 function changed(){window.dispatchEvent(new Event('klio-client-session-changed'));}
 function install(j){
  const old=snapshot?.client;const c=j?.client;
- if(old?.id!==c?.id){clearFields();gifts=null;tab='home';}
+ if(old?.id!==c?.id){clearFields();requestKeys.clear();gifts=null;tab='home';}
  snapshot=j;loaded=true;
- if(c)fill();else clearFields();
+ if(c)fill();else if(old)clearFields();
  if(old?.id!==c?.id||old?.name!==c?.name||old?.phone!==c?.phone)changed();
 }
 function msg(s){errorText=s;const el=root.querySelector('[role=status]');if(el)el.textContent=s;}
@@ -79,14 +82,14 @@ async function refresh(force=false){
    if(tab==='gifts'){const g=await api('gift_state');if(stamp!==epoch)return;const same=JSON.stringify(gifts)===JSON.stringify(g);gifts=g;if(!same||force)render();}
   }catch(e){
    if(stamp!==epoch)return;
-   if(e.status===401){install(null);errorText='';render();}
+   if(e.status===401){const shouldRender=!loaded||!!snapshot;install(null);errorText='';if(shouldRender||force)render();}
    else {if(snapshot){snapshot={client:snapshot.client,history_status:'unavailable',requests:[],visits:[]};gifts=null;}loaded=true;errorText=e.message;render();}
   }finally{if(stamp===epoch)pending=null;}
  })();
  return pending;
 }
 async function execute(fn){
- if(busy)return;busy=true;epoch++;pending=null;errorText='';view.querySelectorAll('button').forEach(b=>b.disabled=true);
+ if(busy)return;busy=true;const previous=pending;if(previous)await previous;epoch++;pending=null;errorText='';view.querySelectorAll('button').forEach(b=>b.disabled=true);
  try{await fn();}catch(e){errorText=e.message;}
  finally{busy=false;render(true);}
 }
@@ -109,7 +112,7 @@ root.addEventListener('submit',e=>{
  });
 });
 if(location.protocol==='file:'){loaded=true;errorText='Для личного кабинета откройте приложение через защищённый HTTPS-адрес.';render(true);return;}
-window.KlioClientAccount={fill,refresh};
+window.KlioClientAccount={fill,refresh,keyFor,accepted};
 try{localStorage.removeItem('klio_prof');}catch(e){}
 window.addEventListener('hashchange',()=>{fill();if(visible())render();refresh(visible());});
 window.addEventListener('pageshow',()=>{fill();refresh(visible());});

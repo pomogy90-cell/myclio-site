@@ -1,0 +1,116 @@
+name: CLIO step 6 owner integration
+on:
+  push:
+    branches: [feature/v18-step6-owner-sync]
+permissions:
+  contents: read
+jobs:
+  availability:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: PHP runtime
+        run: |
+          if ! php -r 'exit(extension_loaded("pdo_sqlite") && extension_loaded("mbstring") ? 0 : 1);'; then
+            sudo apt-get update
+            sudo apt-get install -y php-cli php-sqlite3 php-mbstring
+          fi
+      - name: PHP syntax
+        run: |
+          for f in api/booking-availability.php api/availability.php api/manage.php api/employee-live.php api/lead-contract.php api/lead.php api/lead-status.php api/crm-link.php api/event-log.php api/push-routing.php api/loyalty.php api/loyalty-quote.php api/client-profile.php admin/client-profile.php api/access.php admin/index.php; do php -l "$f" || exit 1; done
+      - name: Management JavaScript syntax
+        run: node --check manage/manage.js && node --check admin/lead-live.js && node --check account/loyalty-preview.js
+      - name: Step 1 regression
+        run: python3 tests/lead-client-identity.py
+      - name: Step 2 regression
+        run: python3 tests/lead-booking-contract.py
+      - name: Cross-channel and CRM recovery integration tests
+        run: python3 tests/cross-channel.py
+      - name: Install browser runner
+        run: |
+          python3 -m pip install playwright==1.51.0
+          python3 -m playwright install --with-deps chromium
+      - name: Admin panel browser integration
+        run: python3 tests/admin-panel-live.py
+      - name: Coupon quote, reserve, release and consume HTTP integration
+        run: python3 tests/loyalty.py
+      - name: Owner and administrator browser integration
+        run: python3 tests/owner-sync.py
+  owner-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 2136065cee4fd563a43ca8308b9b5ce3e6d07144
+          path: owner-native
+      - name: Copy exact step 6 management assets into pinned V17 build source
+        run: |
+          set -euo pipefail
+          for f in app/manage.html manage/manage.js manage/manage.css manage/finance.js manage/finance.css comms/comms.js comms/comms.css app/photo.js app/profile.css booking-catalog.js img/klio-logo-200.jpg; do
+            cp "$f" "owner-native/$f"
+          done
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;34.0.0 platform-tools'
+      - name: Prepare pinned V17 owner project with stage 6 shared frontend
+        working-directory: owner-native
+        run: |
+          set -euo pipefail
+          python3 android/manage-preview/prepare.py
+          python3 android/push-common/owner-patch.py
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("android/manage-preview/project/app/build.gradle")
+          s=p.read_text()
+          assert s.count("versionCode 19")==1 and s.count("2.5-v18-push-calls")==1
+          p.write_text(s.replace("versionCode 19","versionCode 20").replace("2.5-v18-push-calls","2.6-v18-step6-owner"))
+          PY
+          echo "PROJECT=owner-native/android/manage-preview/project" >> "$GITHUB_ENV"
+          echo "PACKAGE=com.klio.salon.manage.ownerpreview" >> "$GITHUB_ENV"
+      - name: Optional dedicated staging Firebase configuration
+        run: python3 owner-native/android/push-common/configure.py "$ROLE" "$PROJECT" "$PACKAGE"
+        env:
+          ROLE: owner
+          KLIO_STAGING_FIREBASE_PROJECT_ID: ${{ secrets.KLIO_STAGING_FIREBASE_PROJECT_ID }}
+          KLIO_STAGING_OWNER_GOOGLE_SERVICES_JSON: ${{ secrets.KLIO_STAGING_OWNER_GOOGLE_SERVICES_JSON }}
+          KLIO_STAGING_EMPLOYEE_GOOGLE_SERVICES_JSON: ${{ secrets.KLIO_STAGING_EMPLOYEE_GOOGLE_SERVICES_JSON }}
+      - name: Assemble and lint
+        run: gradle -p "$PROJECT" --no-daemon :app:assembleDebug :app:lintDebug
+      - name: Verify APK, original assets and configuration status
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp "$PROJECT/app/build/outputs/apk/debug/app-debug.apk" "dist/Klio-owner-V18-Step6.apk"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose "dist/Klio-$ROLE-V18-Push-Calls.apk"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "dist/Klio-$ROLE-V18-Push-Calls.apk" > dist/package.txt
+          grep -F "package: name='$PACKAGE'" dist/package.txt
+          if [ -f "$PROJECT/app/src/main/res/values/klio_staging_firebase.xml" ]; then echo configured; else echo 'NOT CONFIGURED: FCM inactive'; fi > dist/firebase-status.txt
+          if [ "$ROLE" = owner ]; then
+            python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('owner-native/app/klio.apk') as old, zipfile.ZipFile('dist/Klio-owner-V18-Step6.apk') as new:
+              assert new.read('assets/app/index.html').replace(b'https://ca904736.tw1.ru',b'https://myclio.ru')==old.read('assets/app/index.html')
+              for n in old.namelist():
+                  if n.startswith('assets/app/img/') and not n.endswith('/'): assert old.read(n)==new.read(n),n
+          print('PASS original owner home and images')
+          PY
+          fi
+          git rev-parse HEAD > dist/source-revision.txt
+          sha256sum dist/*.apk > dist/SHA256SUMS.txt
+        env:
+          ROLE: owner
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Klio-V18-Step6-owner
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14

@@ -374,7 +374,8 @@ function lead_row($j){
             'client_id'=>$j['client_id']??null,'source'=>$j['source']??(($j['page']??'')==='app'?'app':'site'),'loyalty'=>klio_loy_display($j['loyalty']??null)];
 }
 if ($action === 'leads') {
-    $proc = klio_lead_statuses($DATA,book_load());
+    $book=book_load();$proc=klio_lead_statuses($DATA,$book);
+    $linked=[];foreach($book['items']??[] as $it)if(isset($it['id']))$linked[$it['id']]=$it;
     $wantDone = !empty($_GET['done']); /* done=1 — обработанные заявки (для секции «Обработанные») */
     $rows = [];
     if (file_exists($F_LEADS)) {
@@ -394,6 +395,10 @@ if ($action === 'leads') {
                 $r['done_t'] = (int)$p['done'];
                 $r['booking_id']=$p['booking_id']??null;
                 $r['booking_state']=$p['booking_state']??null;
+                if(isset($linked[$r['booking_id']])){
+                    $it=$linked[$r['booking_id']];
+                    $r['loyalty']=klio_loy_display($it['loyalty']??null);
+                }
                 $rows[] = $r;
             } else {
                 if (!empty($p['done'])||!empty($p['del'])) continue; /* обработана или удалена */

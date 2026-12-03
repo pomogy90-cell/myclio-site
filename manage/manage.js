@@ -1251,6 +1251,7 @@ function openCard(bid, soft, prefill){
     '<button class="mng-x" id="mcX">✕</button>' +
     '<div class="dt">' + esc(dRus(it.date)) + ' · ' + esc(it.start) + '–' + esc(it.end) + ' &nbsp;<span class="mng-st stt-' + st + '">' + ST_RU[st] + '</span></div>' +
     '<h2>' + (isNew ? 'Новая запись' : esc(svcLine(it))) + '</h2>' +
+    (!isNew&&it.loyalty&&it.loyalty.total!=null?'<div class="who" data-booking-loyalty>'+esc(it.loyalty.title)+' · '+rub(it.loyalty.base)+' → <b>'+rub(it.loyalty.total)+'</b> · '+esc(({reserved:'Закреплён',used:'Использован',released:'Освобождён'})[it.loyalty.status]||it.loyalty.status)+'</div>':'') +
     (isNew ? '' : '<div class="who">Специалист: ' + esc(it.spec) + '<br>Клиент: ' + clientProfileLink('booking',it.id,it.client||'—') +
       (it.phone ? ' · <a href="tel:' + esc(it.phone) + '" style="color:inherit;font-weight:700">' + esc(it.phone) + '</a>' : '') + '</div>') +
 
@@ -2039,7 +2040,8 @@ function leadRowView(l){
   rows.push(['Желаемая дата', l.wdate || '—']);
   rows.push(['Желаемое время', l.wtime || '—']);
   rows.push(['Заявка поступила', l.date || '—']);
-  if(l.loyalty){rows.push(['Скидка',l.loyalty.title]);if(l.loyalty.total!=null)rows.push(['Предварительная стоимость',rub(l.loyalty.total)]);}
+  if(l.loyalty){rows.push(['Скидка',l.loyalty.title]);if(l.loyalty.total!=null)rows.push([l.booking_id?'Стоимость со скидкой':'Предварительная стоимость',rub(l.loyalty.total)]);}
+  if(l.booking_id)rows.push(['Запись',bookingStateLabel(l.booking_state)]);
   var skip = {'Имя':1,'Телефон':1,'Услуга':1,'Направление':1,'Мастер':1,'Желаемая дата':1,'Желаемое время':1,'Дата':1,'Дата и время':1,'Желаемые дата и время':1};
   Object.keys(f).forEach(function(k){
     if (skip[k] || !f[k]) return;
@@ -2137,7 +2139,7 @@ function renderLeads(quiet){
       h += done.map(function(l, i){
         return '<div class="mng-lead done" data-done="' + i + '"><div class="inf"><div class="nm">✓ ' + esc(l.name || 'Без имени') + ' · ' + esc(l.phone ? '+' + l.phone : '') + '</div>' +
           '<div class="dt2">поступила ' + esc(l.date || '') + (l.done_by ? ' · обработал(а) ' + esc(l.done_by) : '') + '</div>' +
-          '<div class="det">' + esc(leadSvc(l)) + '</div></div>' +
+          '<div class="det">' + esc(leadSvc(l)) + ' · '+esc(bookingStateLabel(l.booking_state))+'</div></div>' +
           '<button class="mng-btn sm" data-dopen="' + i + '">Открыть</button></div>';
       }).join('');
     }

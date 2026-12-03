@@ -24,7 +24,7 @@ jobs:
           test ! -d api/data
       - name: PHP syntax
         run: |
-          for f in api/booking-availability.php api/availability.php api/manage.php api/employee-live.php api/lead-contract.php api/lead.php api/lead-status.php api/crm-link.php api/event-log.php api/push-routing.php api/push-outbox.php api/push-worker.php api/fcm-push.php api/comms.php api/call-state.php api/loyalty.php api/loyalty-quote.php api/client-profile.php api/client-account.php admin/client-profile.php api/access.php api/finance.php api/tax-register.php admin/index.php; do php -l "$f" || exit 1; done
+          for f in api/booking-availability.php api/availability.php api/manage.php api/employee-live.php api/lead-contract.php api/lead.php api/lead-status.php api/crm-link.php api/event-log.php api/push-routing.php api/push-outbox.php api/push-worker.php api/fcm-push.php api/comms.php api/call-state.php api/loyalty.php api/loyalty-quote.php api/client-profile.php api/client-account.php admin/client-profile.php api/access.php api/finance.php api/tax-register.php api/tax-usn.php admin/index.php; do php -l "$f" || exit 1; done
       - name: Management JavaScript syntax
         run: node --check employee/employee.js && node --check manage/manage.js && node --check admin/lead-live.js && node --check account/loyalty-preview.js && node --check account/client-sync-v18.js && node --check comms/comms.js && node --check manage/finance.js
       - name: Step 1 regression

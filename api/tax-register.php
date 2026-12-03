@@ -162,6 +162,7 @@ function tx_report(array $s,array $c,string $from,string $to):array{
  if($review)$block[]='Есть несверенные или изменённые источники: '.count($review);
  return ['ok'=>true,'from'=>$from,'to'=>$to,'status'=>'draft','official_ready'=>false,'settings'=>$s['settings'],'rows'=>$rows,'totals'=>tx_totals($rows),'groups'=>$summaries,'patent_books'=>tx_patent_books($s,$from,$to),'psn_limits'=>tx_psn_limits($s,$from,$to),'review'=>$review,'estimates'=>$estimates,'blockers'=>$block,'packages'=>$s['packages']];
 }
+require_once __DIR__.'/tax-usn.php';
 function tx_handle($action,$b,$me,$method):void{
  if(($me['role']??'')!=='owner')out(['ok'=>false,'err'=>'Нет доступа.'],403);
  try{
@@ -179,7 +180,7 @@ function tx_handle($action,$b,$me,$method):void{
   $id=$b['op']??'';if(!is_string($id)||!preg_match('/^[a-zA-Z0-9_-]{8,64}$/D',$id))throw new InvalidArgumentException('Некорректный ID.');
   $d->exec('BEGIN IMMEDIATE');
   try{
-   $s=tx_read($d);$kind=match($action){'finance_tax_setting'=>'setting','finance_tax_entry'=>'entry','finance_tax_generate'=>'package',default=>throw new InvalidArgumentException('Неизвестная операция.')};
+   $s=tx_read($d);$kind=match($action){'finance_tax_setting'=>'setting','finance_tax_entry'=>'entry','finance_tax_generate','finance_tax_annual'=>'package',default=>throw new InvalidArgumentException('Неизвестная операция.')};
    if(isset($s['seen'][$id])){
     if($s['seen'][$id]!==$kind)throw new InvalidArgumentException('ID операции уже используется.');
     $d->exec('COMMIT');out(['ok'=>true,'id'=>$id,'duplicate'=>true]);
@@ -187,8 +188,10 @@ function tx_handle($action,$b,$me,$method):void{
    if($kind==='setting')$p=tx_setting($s,$b);
    elseif($kind==='entry')$p=tx_entry($s,$b,$c);
    else{
-    $p=tx_report($s,$c,tx_date($b['from']??null),tx_date($b['to']??null));unset($p['packages']);
-    $p['schema']='klio-tax-draft-v1';$p['generated_at']=time();$p['sha256']=hash('sha256',tx_json($p));
+    if($action==='finance_tax_annual')$p=tx_annual_package($s,$c,$b);
+    else{$p=tx_report($s,$c,tx_date($b['from']??null),tx_date($b['to']??null));unset($p['packages']);$p['schema']='klio-tax-draft-v1';}
+
+    $p['generated_at']=time();$p['sha256']=hash('sha256',tx_json($p));
    }
    tx_append($d,$id,$kind,$p,$me);$d->exec('COMMIT');out(['ok'=>true,'id'=>$id]);
   }catch(Throwable $e){$d->exec('ROLLBACK');throw $e;}

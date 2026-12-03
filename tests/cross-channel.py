@@ -379,8 +379,9 @@ ka_create($o,['login'=>'other-fixture','password'=>getenv('FIX_OTHER'),'name'=>'
                 def open_app(token,role):
                     ctx=br.new_context(permissions=["microphone"])
                     ctx.route("**/*",lambda route: route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
+                    relay=os.environ.get("KLIO_RELAY_ONLY")=="1"
                     ctx.add_init_script("""window.__klioPeers=[];const Native=window.RTCPeerConnection;
-                    window.RTCPeerConnection=class extends Native{constructor(config){super({...config,iceServers:[]});window.__klioPeers.push(this);}};""")
+                    window.RTCPeerConnection=class extends Native{constructor(config){super(RELAY?{...config,iceTransportPolicy:'relay',iceServers:config.iceServers.filter(x=>String(x.urls).startsWith('turn:'))}:{...config,iceServers:[]});window.__klioPeers.push(this);}};""".replace("RELAY","true" if relay else "false"))
                     ctx.add_init_script("sessionStorage.setItem('klio_employee_token',"+json.dumps(token)+");" if role=="employee" else "localStorage.setItem('klio_manage',"+json.dumps(json.dumps({"token":token,"name":"Тест Владелец"}))+");")
                     page=ctx.new_page()
                     page.goto(origin+("/employee/index.html" if role=="employee" else "/app/manage.html") + "?src=app&open=comms")
@@ -392,6 +393,9 @@ ka_create($o,['login'=>'other-fixture','password'=>getenv('FIX_OTHER'),'name'=>'
                 def stream_ok(page):
                     page.wait_for_function("""async()=>{const pc=window.__klioPeers.at(-1);if(!pc||pc.connectionState!=='connected')return false;
                     let input=0,output=0;for(const r of (await pc.getStats()).values()){if(r.kind!=='audio')continue;if(r.type==='inbound-rtp')input+=r.bytesReceived||0;if(r.type==='outbound-rtp')output+=r.bytesSent||0;}return input>0&&output>0;}""",timeout=25000)
+                    if os.environ.get("KLIO_RELAY_ONLY")=="1":
+                        page.wait_for_function("""async()=>{const s=await window.__klioPeers.at(-1).getStats();for(const t of s.values())if(t.type==='transport'&&t.selectedCandidatePairId){const pair=s.get(t.selectedCandidatePairId);return s.get(pair.localCandidateId)?.candidateType==='relay'&&s.get(pair.remoteCandidateId)?.candidateType==='relay';}return false;}""",timeout=10000)
+
                 oc,op=open_app(owner,"owner")
                 ready(op,e["me"])
                 op.locator('#klioComms [data-act="dial"]').click()
@@ -420,6 +424,7 @@ ka_create($o,['login'=>'other-fixture','password'=>getenv('FIX_OTHER'),'name'=>'
                 op.locator('#klioComms [data-act="end"]').click()
                 expect(ep.locator('#klioComms [data-act="end"]')).to_have_count(0,timeout=15000)
                 print("PASS real employee-to-owner WebRTC audio both directions and remote hangup",flush=True)
+                if os.environ.get("KLIO_RELAY_ONLY")=="1":print("PASS TURN relay-only selected candidate pairs with bidirectional audio",flush=True)
                 oc.close();ec.close();br.close()
 
         devices={r:"fixture-token-"+r+"-"+"a"*32 for r in ("owner","admin","employee","other")}

@@ -144,7 +144,13 @@ ka_create($o,['login'=>'other-fixture','password'=>getenv('FIX_OTHER'),'name'=>'
         assert bid in {z["id"] for z in manage("state",owner)["items"]}
         assert bid not in {z["id"] for z in manage("state",other)["items"]}
         manage("save",other,dict(booking,id=bid),expect=403)
-        manage("save",emp,dict(booking,id=bid,amount=1000,reward=400,pay="cash",done=True))
+        stale_v=next(z["v"] for z in manage("state",emp)["items"] if z["id"]==bid)
+        changed=manage("save",owner,dict(booking,id=bid,comment="Правка владельца",expected_v=stale_v))["item"]
+        assert changed["v"]>stale_v
+        manage("save",emp,dict(booking,id=bid,expected_v=stale_v,comment="Устаревшая правка"),expect=409)
+        assert next(z for z in manage("state",emp)["items"] if z["id"]==bid)["comment"]=="Правка владельца"
+        manage("save",emp,dict(booking,id=bid,expected_v=changed["v"],comment="Правка владельца",amount=1000,reward=400,pay="cash",done=True))
+        print("PASS employee stale revision is rejected and current revision can record payment",flush=True)
         assert manage("state",owner)["cash"]["balance"]==600
         assert manage("state",admin)["cash"]["balance"]==600
         manage("save",owner,dict(booking,source_lead="",spec=profiles[1]["name"],start="13:00",end="14:00",amount=1000,reward=400,pay="qr",done=True))

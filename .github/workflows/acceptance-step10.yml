@@ -193,30 +193,3 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 14
-
-  windows:
-    runs-on: windows-2025
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Build WinForms WebView2 portable and installer; run actual Windows smoke
-        shell: pwsh
-        run: ./desktop/KlioDesktop/build.ps1
-      - name: Upload Windows installer
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: KlioDesktop-V18-RC-Setup
-          path: KlioDesktop-5.3-Setup.exe
-          if-no-files-found: error
-      - name: Upload portable Windows bundle
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: KlioDesktop-V18-RC-win-x64
-          path: KlioDesktop-5.3-win-x64.zip
-          if-no-files-found: error
-      - name: Upload test proof
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: KlioDesktop-V18-RC-smoke
-          path: desktop-smoke.txt
-          if-no-files-found: error

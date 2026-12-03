@@ -15,7 +15,7 @@ function klio_lead_identity(): ?array {
     $host=strtolower($_SERVER['HTTP_HOST']??'');
     $local=PHP_SAPI==='cli-server'&&getenv('KLIO_CLIENT_TEST')==='1'&&preg_match('/^(127\.0\.0\.1|localhost)(:[0-9]{1,5})?$/D',$host);
     // Same origin only. The V4 account API is limited to the same two test domains.
-    if((!$local&&!in_array($host,['ca904736.tw1.ru','test.ca904736.tw1.ru'],true))||
+    if((!$local&&!in_array($host,['klio-test.tw1.ru'],true))||
        ($_SERVER['HTTP_ORIGIN']??'')!==($local?'http':'https').'://'.$host||
        in_array($_SERVER['HTTP_SEC_FETCH_SITE']??'same-origin',['cross-site','same-site'],true))
         throw new KlioLeadIdentityError(403,'client_session_origin');

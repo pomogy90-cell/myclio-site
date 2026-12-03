@@ -24,7 +24,7 @@ import java.io.ByteArrayInputStream;
 import java.util.Collections;
 
 public final class MainActivity extends Activity {
-    private static final String HOST="test.ca904736.tw1.ru";
+    private static final String HOST="klio-test.tw1.ru";
     private static final String HOME="https://"+HOST+"/app/index.html";
     private WebView web;
     private boolean openAccount(Intent i){return i!=null&&"account".equals(i.getStringExtra("open"));}

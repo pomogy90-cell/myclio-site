@@ -162,7 +162,7 @@ jobs:
           for p in paths:
               s=p.read_text()
               if "ca904736.tw1.ru" not in s:raise SystemExit("staging host anchor missing: "+str(p))
-              p.write_text(s.replace("ca904736.tw1.ru","test.ca904736.tw1.ru"))
+              p.write_text(s.replace("ca904736.tw1.ru","klio-test.tw1.ru"))
           PY
           if [ "$ROLE" = owner ]; then
             for f in app/manage.html manage/manage.js manage/manage.css manage/finance.js manage/finance.css comms/comms.js comms/comms.css app/photo.js app/profile.css booking-catalog.js img/klio-logo-200.jpg; do
@@ -239,7 +239,7 @@ jobs:
       - name: Verify isolated Timeweb HTTPS without credentials or TLS bypass
         run: |
           set -euo pipefail
-          HOST='https://test.ca904736.tw1.ru'
+          HOST='https://klio-test.tw1.ru'
           for path in / /app/index.html /app/manage.html /employee/; do
             status=$(curl --silent --show-error --proto '=https' --connect-timeout 8 --max-time 15 --output /dev/null --write-out '%{http_code}' "$HOST$path")
             echo "HTTPS $path status=$status"

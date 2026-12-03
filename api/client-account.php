@@ -11,7 +11,7 @@ function ca_fail(string $msg,int $code):never{ca_out(['error'=>$msg],$code);}
 $host=strtolower($_SERVER['HTTP_HOST']??'');
 $local=PHP_SAPI==='cli-server'&&getenv('KLIO_CLIENT_TEST')==='1'&&preg_match('/^(127\.0\.0\.1|localhost)(:[0-9]{1,5})?$/D',$host);
 $origin=($local?'http':'https').'://'.$host;
-if((!$local&&!in_array($host,['ca904736.tw1.ru','test.ca904736.tw1.ru'],true))||
+if((!$local&&!in_array($host,['klio-test.tw1.ru'],true))||
    in_array($_SERVER['HTTP_SEC_FETCH_SITE']??'same-origin',['cross-site','same-site'],true)||
    ($_SERVER['HTTP_ORIGIN']??'')!==$origin)ca_fail('Недопустимый источник запроса.',403);
 if(($_SERVER['REQUEST_METHOD']??'')!=='POST')ca_fail('Метод недоступен.',405);

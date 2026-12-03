@@ -40,3 +40,42 @@ jobs:
         run: python3 tests/loyalty.py
       - name: Owner and administrator browser integration
         run: python3 tests/owner-sync.py
+  client-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;34.0.0 platform-tools'
+      - name: Build isolated client APK with original Klio icon
+        run: |
+          set -euo pipefail
+          PROJECT=android/client-preview
+          mkdir -p "$PROJECT/app/src/main/res/drawable"
+          cp app/icon-192.png "$PROJECT/app/src/main/res/drawable/ic_launcher.png"
+          gradle -p "$PROJECT" --no-daemon :app:assembleDebug :app:lintDebug
+      - name: Verify package and signature
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp android/client-preview/app/build/outputs/apk/debug/app-debug.apk dist/Klio-Client-V18-Step8.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose dist/Klio-Client-V18-Step8.apk
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging dist/Klio-Client-V18-Step8.apk > dist/package.txt
+          grep -F "package: name='com.klio.salon.client.preview'" dist/package.txt
+          sha256sum dist/*.apk > dist/SHA256SUMS.txt
+          git rev-parse HEAD > dist/source-revision.txt
+          echo 'Test HTTPS shell; stage 8 backend not deployed. No live Firebase.' > dist/status.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Klio-client-V18-Step8
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14

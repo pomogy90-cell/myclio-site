@@ -1,0 +1,14 @@
+plugins { id 'com.android.application' }
+android {
+ namespace 'com.klio.salon.client.preview'
+ compileSdk 35
+ buildToolsVersion '34.0.0'
+ defaultConfig {
+   applicationId 'com.klio.salon.client.preview'
+   minSdk 24
+   targetSdk 34
+   versionCode 18
+   versionName '1.0-v18-step8'
+ }
+ compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
+}

@@ -976,7 +976,7 @@ if ($page === 'salon' || $page === 'specialists') {
          '<link rel="stylesheet" href="/manage/manage.css?v=13">',
          '<link rel="stylesheet" href="/manage/finance.css?v=1">',
          '<link rel="stylesheet" href="/app/profile.css"><script src="/app/photo.js"></script>',
-         '<script src="/manage/finance.js?v=2"></script>',
+         '<script src="/manage/finance.js?v=3-tax"></script>',
          '<script src="/manage/manage.js?v=18.6-owner"></script>',
          '<link rel="stylesheet" href="/comms/comms.css?v=2">',
          '<script defer src="/comms/comms.js?v=2"></script>';

@@ -107,6 +107,30 @@ with tempfile.TemporaryDirectory(prefix="klio-owner-sync-") as tmp:
             owner.locator("#mngOvl [data-client-profile]").click()
             expect(owner.locator("[data-profile-coupons]")).to_contain_text("Использован")
             print("PASS owner completion records payment and coupon usage, profile reflects used state",flush=True)
+            # Verify the same owner identity and record through the full web panel.
+            wc=b.new_context(viewport={"width":1280,"height":900});web_owner=wc.new_page()
+            web_owner.goto(origin+"/admin/index.php")
+            web_owner.locator('[name=login]').fill("owner-fixture")
+            web_owner.locator('[name=password]').fill(password)
+            web_owner.locator('button[type=submit],form button').first.click()
+            web_owner.goto(origin+"/admin/index.php?p=salon&open="+bid)
+            expect(web_owner.locator('[data-v="finance"]')).to_be_visible(timeout=12000)
+            expect(web_owner.locator("#mngOvl [data-client-profile]")).to_be_visible(timeout=12000)
+            web_owner.locator("#mngOvl [data-client-profile]").click()
+            expect(web_owner.locator("[data-profile-coupons]")).to_contain_text("Использован")
+            web_owner.locator("#mcpClose").click()
+            for section in ("dashboard","salon","specialists","leads","content","cards","users","password"):
+                response=web_owner.goto(origin+"/admin/index.php?p="+section)
+                assert response and response.status==200,section
+                expect(web_owner.locator('a.nav[href="index.php?p='+section+'"]')).to_have_class("nav on")
+            admin.goto(origin+"/admin/index.php?p=salon")
+            expect(admin.locator('[data-v="cal"]')).to_be_visible(timeout=12000)
+            expect(admin.locator('[data-v="finance"]')).to_have_count(0)
+            for section in ("users","password"):
+                response=admin.goto(origin+"/admin/index.php?p="+section)
+                assert response and response.status==403,section
+            print("PASS same owner in full web panel sees completed coupon and owner-only navigation; administrator denied protected pages and finance UI",flush=True)
+            wc.close()
             b.close()
     finally:
         server.terminate();server.wait(timeout=5)

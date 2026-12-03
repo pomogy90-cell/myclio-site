@@ -12,7 +12,7 @@ var WORK_START = 10, WORK_END = 21;
 
 var S = {
   token: null, name: '', role: '', panel: false,
-  version: 0, items: {}, meta: {specialists: []}, dirs: [],
+  version: 0, items: {}, itemVersions: {}, pollBusy:false, meta: {specialists: []}, dirs: [],
   view: 'cal', calMode: 'day', date: todayStr(),
   fSpec: '', fDir: '', bal: {mode:'today', from:'', to:'', fSpec:'', fPay:'', group:'svc'},
   lastSeen: 0, timer: null, online: true, dirty: false,
@@ -99,22 +99,26 @@ function visSpecs(){
 
 /* ---------- API ---------- */
 function api(params, body){
-  var opt = {headers: {'X-Token': S.token || ''}};
+  var requestToken=S.token,ctl=new AbortController();
+  var opt = {cache:'no-store',signal:ctl.signal,headers: {'X-Token': requestToken || ''}};
   var url = API;
   if (body) { opt.method = 'POST'; opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
   else if (params) url += (url.indexOf('?')<0?'?':'&') + params;
+  var timeout=setTimeout(function(){ctl.abort();},10000);
   return fetch(url, opt).then(function(r){
+    if(S.token!==requestToken)throw {auth:true};
     setOnline(true);
     return r.json().then(function(j){
+      if(S.token!==requestToken)throw {auth:true};
       if (r.status === 401) { doLogout(true); throw {auth:true}; }
-      if (!j.ok) throw {msg: j.err || 'Ошибка сервера'};
+      if (!r.ok||!j.ok) throw {msg:j.err||'Ошибка сервера',reason:j.reason};
       return j;
     });
   }).catch(function(e){
     if (e && (e.auth || e.msg)) throw e;
     setOnline(false);
     throw {msg:'Нет соединения с сервером'};
-  });
+  }).finally(function(){clearTimeout(timeout);});
 }
 function setOnline(on){
   if (S.online === on) return;
@@ -202,9 +206,10 @@ function renderLogin(err){
 function doLogout(silent){
   if (!silent && S.token) api(null, {action:'logout'}).catch(function(){});
   S.token = null;
+  try{if(window.KlioPush&&window.KlioPush.clearToken)window.KlioPush.clearToken();}catch(e){}
   try { localStorage.removeItem('klio_manage'); } catch(e){}
   clearInterval(S.timer);
-  S.role=''; S.items={}; S.cash={};
+  S.role=''; S.items={}; S.itemVersions={};S.version=0;S.cash={};S.leadsCount=0;S.evSeq=0;
   if (S.panel) { root.innerHTML='<div class="mng-empty">Сеанс завершён. Обновите страницу для повторного входа.</div>'; } else renderLogin();
 }
 
@@ -222,7 +227,7 @@ function handleDeepLink(){
     if (!open) return;
     if(open==='comms'){window.dispatchEvent(new Event('klio-open-comms'));return;}
     if (open === 'hist') { S.view = 'hist'; renderShell(); return; }
-    var confirmFromPanel=S.panel&&open.indexOf('confirm:')===0;
+    var confirmFromPanel=open.indexOf('confirm:')===0;
     if (open.indexOf('lead:') === 0 || confirmFromPanel) {
       var lid = open.slice(confirmFromPanel?8:5);
       api('action=leads').then(function(j){
@@ -254,8 +259,8 @@ function boot(){
     return api('action=state&since=0');
   }).then(function(j){
     S.version = j.version;
-    S.items = {};
-    (j.items || []).forEach(function(it){ S.items[it.id] = it; });
+    S.items = {};S.itemVersions={};
+    (j.items || []).forEach(applyItem);
     if (j.meta) S.meta = j.meta;
     if (j.cash) { S.cash = j.cash; S.cashStamp = cashStamp(j.cash); }
     S.lastSeen = Math.floor(Date.now()/1000);
@@ -265,7 +270,8 @@ function boot(){
       if (!S.notifSeq) { S.notifSeq = S.evSeq; saveNfSeq(); } /* первый вход — без бейджа */
     }).catch(function(){ S.evSeq = 0; });
   }).then(function(){
-    renderShell();
+    if(!S.token)return;
+    renderShell();refreshLeadCount();
     /* новости с прошлого визита */
     var news = [];
     Object.keys(S.items).forEach(function(id){
@@ -280,7 +286,8 @@ function boot(){
     startPoll();
     setTimeout(handleDeepLink, 300);
   }).catch(function(e){
-    root.innerHTML = '<div class="mng-empty">' + esc(e.msg || 'Не удалось загрузить данные. Проверьте интернет и обновите страницу.') + '</div>';
+    if(!S.token)return;
+    root.innerHTML='<div class="mng-empty">'+esc(e.msg||'Не удалось загрузить данные.')+'<br><button class="mng-btn" id="mngRetry">Повторить</button></div>';document.getElementById('mngRetry').onclick=boot;
   });
 }
 function markSeen(){
@@ -288,61 +295,69 @@ function markSeen(){
   try { localStorage.setItem('klio_manage_seen', S.lastSeen); } catch(e){}
 }
 function saveNfSeq(){ try { localStorage.setItem('klio_manage_nfseq', S.notifSeq); } catch(e){} }
+function applyItem(it){
+  if(!it||!it.id)return false;
+  var v=Number(it.v)||0;
+  if(Object.prototype.hasOwnProperty.call(S.itemVersions,it.id)&&S.itemVersions[it.id]>=v)return false;
+  S.itemVersions[it.id]=v;
+  if(it.deleted)delete S.items[it.id];else S.items[it.id]=it;
+  return true;
+}
+var leadCountSerial=0;
+function refreshLeadCount(){
+  var serial=++leadCountSerial;
+  return api('action=leads').then(function(j){if(serial===leadCountSerial){S.leadsCount=(j.leads||[]).length;updateBadges();}}).catch(function(){});
+}
+function onManageVisible(){if(!document.hidden)poll();}
 function startPoll(){
-  clearInterval(S.timer);
-  S.timer = setInterval(poll, 1100);
-  document.addEventListener('visibilitychange', function(){ if (!document.hidden) poll(); });
+  clearInterval(S.timer);S.timer=setInterval(poll,1100);
+  document.removeEventListener('visibilitychange',onManageVisible);
+  document.addEventListener('visibilitychange',onManageVisible);
 }
 function poll(){
-  if (document.hidden || !S.token) return;
-  api('action=state&since=' + S.version).then(function(j){
-    if (j.meta) S.meta = j.meta;
-    if (j.cash) { /* касса: обновление у всех пользователей, даже если записи не менялись */
-      var cs = cashStamp(j.cash);
-      if (cs !== S.cashStamp) {
-        S.cashStamp = cs; S.cash = j.cash;
-        if (S.view === 'bal') renderBal();
-         if (S.view === 'finance' && window.KlioFinance) window.KlioFinance.changed();
-      }
+  if(document.hidden||!S.token||S.pollBusy)return;
+  S.pollBusy=true;
+  var token=S.token,since=S.version;
+  api('action=state&since='+since).then(function(j){
+    if(S.token!==token||j.version<since)return;
+    var metaChanged=!!j.meta&&JSON.stringify(j.meta)!==JSON.stringify(S.meta);
+    if(j.meta)S.meta=j.meta;
+    if(j.cash){
+      var cs=cashStamp(j.cash);
+      if(cs!==S.cashStamp){S.cashStamp=cs;S.cash=j.cash;if(S.view==='bal')renderBal();if(S.view==='finance'&&window.KlioFinance)window.KlioFinance.changed();}
     }
-    var changed = j.items || [];
-    if (changed.length || j.version !== S.version) {
-      S.version = j.version;
-      var mine = false, foreign = [];
-      changed.forEach(function(it){
-        if (it.deleted) { delete S.items[it.id]; return; }
-        var last = (it.history || []).slice(-1)[0];
-        if (last && last.u === S.name) mine = true;
-        else if (last) foreign.push({u:last.u, m:last.m, s:it.service});
-        S.items[it.id] = it;
-      });
-      foreign.slice(-3).forEach(function(n){ toast('<b>' + esc(n.u) + '</b> · ' + esc(n.m) + '<br><small>' + esc(n.s) + '</small>'); });
-      markSeen();
-      refreshViews();
-      updateBadges();
-      var modal = document.getElementById('mngCardModal');
-      if (modal && !S.dirty && modal.dataset.bid && S.items[modal.dataset.bid]) openCard(modal.dataset.bid, true);
-    }
-  }).catch(function(){});
-  /* лента событий: бейджи колокольчика и заявок */
-  api('action=events&since=' + (S.evSeq || 0)).then(function(j){
-    if (typeof j.seq === 'number' && j.seq > (S.evSeq || 0)) {
-      S.evSeq = j.seq;
-      updateBadges();
-    }
-    (j.items || []).forEach(function(ev){
-      if (ev.type === 'cash_payout' || ev.type === 'cash_opening') { /* операции кассы других пользователей */
-        if (ev.user !== S.name) toast((ev.type === 'cash_payout' ? '💸' : '🏦') + ' <b>' + esc(ev.title || 'Касса') + '</b><br><small>' + esc(ev.info || '') + (ev.user ? ' · ' + esc(ev.user) : '') + '</small>');
-        return;
-      }
-      if (ev.obj === 'lead' && ev.type !== 'lead_new') { if (S.view === 'leads') renderLeads(); else api('action=leads').then(function(x){ S.leadsCount=(x.leads||[]).length;updateBadges(); }).catch(function(){}); return; }
-      if (ev.type !== 'lead_new') return;
-      toast('🔔 <b>Новая заявка</b><br><small>' + esc(ev.info || '') + '</small>');
-      S.leadsCount = (S.leadsCount || 0) + 1;
-      updateBadges();
-      if (S.view === 'leads') renderLeads();
+    var changed=false;
+    (j.items||[]).forEach(function(it){
+      if(!applyItem(it))return;changed=true;
+      var last=(it.history||[]).slice(-1)[0];
+      if(last&&last.u!==S.name)toast('<b>'+esc(last.u)+'</b> · '+esc(last.m)+'<br><small>'+esc(it.service)+'</small>');
     });
-  }).catch(function(){});
+    // Only state responses advance the cursor, never save/delete responses.
+    S.version=j.version;
+    if(changed||metaChanged){
+      markSeen();refreshViews();updateBadges();
+      var modal=document.getElementById('mngCardModal');
+      if(modal&&modal.dataset.bid&&!S.dirty&&!document.getElementById('mngAsk')&&!document.getElementById('mngClientProfile')){
+        var bid=modal.dataset.bid;
+        if(!S.items[bid])modal.closest('.mng-ovl').remove();
+        else if(+modal.dataset.version!==+S.items[bid].v)openCard(bid,true);
+      }
+    }
+  }).then(function(){
+    if(S.token!==token)return;
+    return api('action=events&since='+(S.evSeq||0)).then(function(j){
+      var old=S.evSeq||0,leadChanged=false;
+      if(typeof j.seq==='number'&&j.seq>old)S.evSeq=j.seq;
+      (j.items||[]).forEach(function(ev){
+        if(ev.seq<=old)return;
+        if(ev.obj==='lead'||ev.obj==='booking')leadChanged=true;
+        if(ev.type==='lead_new')toast('🔔 <b>Новая заявка</b><br><small>'+esc(ev.info||'')+'</small>');
+        if((ev.type==='cash_payout'||ev.type==='cash_opening')&&ev.user!==S.name)toast('<b>'+esc(ev.title||'Касса')+'</b><br><small>'+esc(ev.info||'')+'</small>');
+      });
+      updateBadges();
+      if(leadChanged){if(S.view==='leads')return renderLeads(true);return refreshLeadCount();}
+    });
+  }).catch(function(){}).finally(function(){S.pollBusy=false;});
 }
 
 /* ---------- иконки (SVG, фирменная линия) ---------- */
@@ -1200,7 +1215,7 @@ function openCard(bid, soft, prefill){
     return o+list.map(function(s){return '<option'+(sel===s?' selected':'')+'>'+esc(s)+'</option>';}).join('');
   }
   var curDur = t2m(it.end) - t2m(it.start);
-  var panelConfirmation=!!(S.panel&&isNew&&prefill&&prefill.source_lead);
+  var panelConfirmation=!!(isNew&&prefill&&prefill.source_lead);
   var durOpts = durOptsFor(it.dir, curDur);
   if(panelConfirmation)durOpts='<option value="" selected>Выберите длительность</option>'+durOpts.replace(/ selected/g,'');
   var timeOpts = '';
@@ -1231,12 +1246,12 @@ function openCard(bid, soft, prefill){
   }
 
   ovl.innerHTML =
-  '<div class="mng-card" id="mngCardModal" data-bid="' + esc(it.id) + '">' +
+  '<div class="mng-card" id="mngCardModal" data-bid="' + esc(it.id) + '" data-version="'+esc(it.v||0)+'">' +
     '<div class="mng-grip" id="mcGrip"></div>' +
     '<button class="mng-x" id="mcX">✕</button>' +
     '<div class="dt">' + esc(dRus(it.date)) + ' · ' + esc(it.start) + '–' + esc(it.end) + ' &nbsp;<span class="mng-st stt-' + st + '">' + ST_RU[st] + '</span></div>' +
     '<h2>' + (isNew ? 'Новая запись' : esc(svcLine(it))) + '</h2>' +
-    (isNew ? '' : '<div class="who">Специалист: ' + esc(it.spec) + '<br>Клиент: ' + (S.panel?'<a data-client-profile href="/admin/index.php?p=client&amp;kind=booking&amp;id='+encodeURIComponent(it.id)+'">'+esc(it.client||'—')+'</a>':esc(it.client || '—')) +
+    (isNew ? '' : '<div class="who">Специалист: ' + esc(it.spec) + '<br>Клиент: ' + clientProfileLink('booking',it.id,it.client||'—') +
       (it.phone ? ' · <a href="tel:' + esc(it.phone) + '" style="color:inherit;font-weight:700">' + esc(it.phone) + '</a>' : '') + '</div>') +
 
     dkBanner +
@@ -1286,7 +1301,7 @@ function openCard(bid, soft, prefill){
     (!isNew ? '<hr class="mng-hr"><details class="mng-hist" open><summary>🕐 История изменений</summary>' + (hist || '<div class="mng-empty">Пока пусто</div>') + '</details>' : '') +
   '</div>';
   root.appendChild(ovl);
-  S.dirty = false;
+  bindClientProfile(ovl);S.dirty = false;
 
   var $ = function(id){ return document.getElementById(id); };
   /* ---- услуги: мульти-строки ---- */
@@ -1464,26 +1479,28 @@ function openCard(bid, soft, prefill){
     };
   }
   function doSave(extra){
+    if(!$('mcSave')||$('mcSave').disabled)return;
     if(panelConfirmation&&!+$('mcDur').value){toast('Укажите длительность услуги');return;}
     if(panelConfirmation&&t2m($('mcStart').value)+ +$('mcDur').value>WORK_END*60){toast('Запись выходит за рабочее время');return;}
     var data = collect();
     if (extra) for (var k in extra) data[k] = extra[k];
-    data.action = 'save';
+    data.action = 'save';if(!isNew)data.expected_v=Number(it.v)||0;
     if(isNew && prefill && prefill.source_lead)data.source_lead=prefill.source_lead;
     if (!data.service) { toast('Укажите услугу'); return; }
     if (!data.spec) { toast('Выберите специалиста'); return; }
-    $('mcSave').disabled = true;
+    $('mcSave').disabled = true;S.dirty=true;
     api(null, data).then(function(j){
-      S.version = j.version;
-      S.items[j.item.id] = j.item;
+      applyItem(j.item);
       S.dirty = false;
       refreshViews(); updateBadges();
-      if(data.source_lead && S.view==='leads')renderLeads();
+      if(S.view==='leads')renderLeads(true);else refreshLeadCount();
       ovl.remove(); /* 28.11-В16: после «Сохранить» карточка закрывается */
       toast(extra && extra.state ? 'Готово' : 'Сохранено');
     }).catch(function(e){
+      if(!ovl.isConnected)return;
       $('mcSave').disabled = false;
-      toast(e.msg || 'Не сохранилось');
+      toast(esc(e.msg || 'Не сохранилось'));
+      if(e.reason==='stale_booking'){toast('Черновик остался на экране. Закройте карточку и откройте актуальную запись перед повторным изменением.');poll();}
       if(e.msg&&e.msg.indexOf('Предварительная скидка изменилась')===0&&S.role!=='employee'){
         askYes('Согласование стоимости','Согласовали с клиентом новую цену? Сервер повторно проверит купон.','Да, согласовали',function(){doSave(Object.assign({},extra||{},{loyalty_accept_full_price:true}));});
       }
@@ -1495,7 +1512,7 @@ function openCard(bid, soft, prefill){
   var r2 = $('mcReopen'); if (r2) r2.onclick = function(){ doSave({state:''}); };
   var del = $('mcDel'); if (del) del.onclick = function(){
     askYes('Удаление записи', 'Удалить запись «' + svcLine(it) + ' · ' + dRus(it.date) + ' ' + it.start + '»?\n\nЗапись исчезнет из календаря и баланса у всех участников. Полные сведения и кто удалил — сохранятся в разделе «История».', 'Удалить', function(){
-      api(null, {action:'delete', id:it.id}).then(function(j){ S.version = j.version; delete S.items[it.id]; ovl.remove(); refreshViews(); updateBadges(); toast('Запись удалена'); }).catch(function(e){ toast(e.msg||'Ошибка'); });
+      api(null, {action:'delete', id:it.id,expected_v:Number(it.v)||0}).then(function(j){ applyItem({id:it.id,v:j.version,deleted:true}); ovl.remove(); refreshViews(); updateBadges(); toast('Запись удалена'); }).catch(function(e){ toast(e.msg||'Ошибка'); });
     });
   };
   if (soft !== true) { var md = $('mcDone'); if (md && !isNew) md.focus(); }
@@ -1971,6 +1988,46 @@ function leadSvc(l){
   var f = l.fields || {};
   return f['Услуга'] || f['Направление'] || l.type || '';
 }
+function bookingStateLabel(s){
+  return {confirmed:'Подтверждена',completed:'Услуга оказана',canceled:'Отменена',noshow:'Клиент не пришёл',deleted:'Удалена',pending_confirmation:'Ожидает подтверждения'}[s]||'Обработана без записи';
+}
+function clientProfileLink(kind,id,name){
+  return '<a data-client-profile data-kind="'+esc(kind)+'" data-id="'+esc(id)+'" href="/admin/index.php?p=client&amp;kind='+encodeURIComponent(kind)+'&amp;id='+encodeURIComponent(id)+'" style="color:inherit;text-decoration:underline">'+esc(name)+'</a>';
+}
+function bindClientProfile(ovl){
+  if(S.panel)return;
+  ovl.querySelectorAll('[data-client-profile]').forEach(function(a){a.onclick=function(e){e.preventDefault();openClientProfile(a.dataset.kind,a.dataset.id);};});
+}
+function openClientProfile(kind,id){
+  var old=document.getElementById('mngClientProfile');if(old)old.remove();
+  var ovl=document.createElement('div');ovl.id='mngClientProfile';ovl.className='mng-ovl';ovl.style.zIndex='80';
+  ovl.innerHTML='<div class="mng-card"><button class="mng-x" id="mcpClose">✕</button><h2>Карточка клиента</h2><div id="mcpBody">Загружаем…</div></div>';
+  root.appendChild(ovl);ovl.querySelector('#mcpClose').onclick=function(){ovl.remove();};
+  ovl.onclick=function(e){if(e.target===ovl)ovl.remove();};
+  api('action=client_profile&kind='+encodeURIComponent(kind)+'&id='+encodeURIComponent(id)).then(function(j){
+    if(!ovl.isConnected)return;
+    var p=j.profile,c=p.customer||{},sum=p.summary||{};
+    var statuses={active:'Доступен',reserved:'Закреплён за записью',used:'Использован',expired:'Истёк',canceled:'Отменён'};
+    var cat={hair:'Парикмахерский зал',manicure:'Маникюр',pedicure:'Педикюр',massage:'Массаж',cosmetology:'Косметология',brows:'Макияж и брови',tan:'Солярий',spa:'СПА'};
+    var h='<h2>'+esc(c.name||'Без имени')+'</h2><div class="who">'+esc(c.phone||'')+'</div>';
+    if(p.identity==='unlinked')h+='<p>Гостевая или старая запись. История только по связанной заявке; объединения по телефону нет.</p>';
+    else if(p.account_status!=='available')h+='<p>Личный кабинет недоступен. Показаны данные CRM.</p>';
+    else if(c.birthday)h+='<p>Дата рождения: '+esc(c.birthday)+'</p>';
+    h+='<div class="mng-kv"><div class="mng-kr"><span>Оказанных услуг (записей)</span><b>'+esc(sum.completed||0)+'</b></div><div class="mng-kr"><span>Оплата завершённых посещений</span><b>'+rub(sum.paid||0)+'</b></div><div class="mng-kr"><span>Предстоящие посещения</span><b>'+esc(sum.upcoming||0)+'</b></div></div><hr class="mng-hr"><h3>Скидки и подарки</h3><div data-profile-coupons>';
+    if(p.coupon_status==='unavailable')h+='<p>Данные купонов временно недоступны.</p>';
+    else if(p.coupon_status==='unlinked')h+='<p>Нет привязки к личному кабинету.</p>';
+    else if(!(p.coupons||[]).length)h+='<p>Купонов нет.</p>';
+    (p.coupons||[]).forEach(function(x){h+='<div class="mng-kr"><span>'+esc(cat[x.service]||x.service)+' · '+esc(x.title)+'</span><b>'+esc(statuses[x.effective_status]||x.effective_status)+' · до '+esc(x.expires)+(x.test_campaign?' · тестовая акция':'')+'</b></div>';});
+    h+='</div><hr class="mng-hr"><h3>История посещений и записей</h3>';
+    if(!(p.visits||[]).length)h+='<p>Связанных посещений пока нет.</p>';
+    (p.visits||[]).forEach(function(x){h+='<div class="mng-kv"><b>'+esc(x.service||'Запись')+'</b><div>'+esc(x.date)+' '+esc(x.start)+'–'+esc(x.end)+' · '+esc(x.master)+'</div><div>'+esc(bookingStateLabel(x.state))+'</div>'+(x.price==null?'':'<div>Стоимость: '+rub(x.price)+'</div>')+(x.paid==null?'':'<div>Получено: '+rub(x.paid)+'</div>')+'</div>';});
+    h+='<hr class="mng-hr"><h3>История заявок</h3>';
+    if(!(p.requests||[]).length)h+='<p>Связанных заявок пока нет.</p>';
+    (p.requests||[]).forEach(function(x){h+='<div class="mng-kv"><b>'+esc(x.service)+'</b><div>'+esc(x.date)+' · '+(x.source==='app'?'Приложение':'Сайт')+'</div><div>'+esc(x.requested_date)+' '+esc(x.requested_time)+'</div><div>'+esc(x.booking_state?bookingStateLabel(x.booking_state):({new:'Новая',called:'Перезвонили',done:'Обработана',cancel:'Отменена',deleted:'Удалена'}[x.status]||x.status))+'</div></div>';});
+    ovl.querySelector('#mcpBody').innerHTML=h;
+  }).catch(function(e){if(ovl.isConnected)ovl.querySelector('#mcpBody').textContent=e.msg||'Данные недоступны.';});
+}
+
 function leadRowView(l){
   var f = l.fields || {};
   var rows = [];
@@ -1999,8 +2056,8 @@ function openLeadCard(l, readonly){
   '<div class="mng-card">' +
     '<div class="mng-grip"></div>' +
     '<button class="mng-x" id="mlX">✕</button>' +
-    '<div class="dt">' + esc(l.date || '') + ' · заявка ' + esc(srcRu) + ' &nbsp;<span class="mng-st ' + (readonly ? 'stt-done' : 'stt-planned') + '">' + (readonly ? 'Обработана' : 'Новая заявка') + '</span></div>' +
-    '<h2>' + (S.panel?'<a data-client-profile href="/admin/index.php?p=client&amp;kind=lead&amp;id='+encodeURIComponent(l.id)+'">'+esc(l.name||'Без имени')+'</a>':esc(l.name || 'Без имени')) + '</h2>' +
+    '<div class="dt">' + esc(l.date || '') + ' · заявка ' + esc(srcRu) + ' &nbsp;<span class="mng-st ' + (readonly ? 'stt-done' : 'stt-planned') + '">' + (readonly ? esc(bookingStateLabel(l.booking_state)) : 'Новая заявка') + '</span></div>' +
+    '<h2>' + clientProfileLink('lead',l.id,l.name||'Без имени') + '</h2>' +
     '<div class="who">' + (l.phone ? '<a href="tel:+' + esc(String(l.phone).replace(/^\+/,'')) + '" style="color:inherit;font-weight:700">+' + esc(String(l.phone).replace(/^\+/,'')) + '</a>' : 'без телефона') +
       (readonly && l.done_by ? '<br>Обработал(а): ' + esc(l.done_by) : '') + '</div>' +
     '<hr class="mng-hr">' +
@@ -2010,17 +2067,21 @@ function openLeadCard(l, readonly){
         return '<div class="mng-kr' + hot + '"><span>' + esc(r[0]) + '</span><b>' + esc(r[1]) + '</b></div>';
       }).join('') +
     '</div>' +
-    (readonly ? '' :
+    (readonly ? (l.booking_id?'<div class="mng-actions"><button class="mng-btn gold" id="mlLinked">'+(l.booking_state==='deleted'?'История записи':'Открыть запись')+'</button></div>':'') :
     '<div class="mng-actions">' +
       '<button class="mng-btn gold" id="mlBook" style="flex:1">В расписание</button>' +
       '<button class="mng-btn" id="mlDone">Заявка обработана ✓</button>' +
       '<button class="mng-btn sm" id="mlDel" style="color:var(--red)">Удалить заявку</button>' +
     '</div>') +
   '</div>';
-  root.appendChild(ovl);
+  root.appendChild(ovl);bindClientProfile(ovl);
   document.getElementById('mlX').onclick = function(){ ovl.remove(); };
   ovl.onclick = function(e){ if (e.target === ovl) ovl.remove(); };
-  if (readonly) return;
+  if(readonly){
+    var go=document.getElementById('mlLinked');
+    if(go)go.onclick=function(){ovl.remove();if(S.items[l.booking_id])openCard(l.booking_id);else{S.view='hist';S.hf.oid=l.booking_id;renderShell();}};
+    return;
+  }
   document.getElementById('mlDone').onclick = function(){
     api(null, {action:'lead_done', id:l.id}).then(function(){ ovl.remove(); toast('Заявка отмечена обработанной'); if (S.view === 'leads') renderLeads(); }).catch(function(e){ toast(e.msg||'Ошибка'); });
   };
@@ -2045,11 +2106,13 @@ function openLeadCard(l, readonly){
     // Saving the calendar card confirms the lead on the server.
   };
 }
-function renderLeads(){
-  var body = document.getElementById('mngBody');
-  body.innerHTML = '<div class="mng-empty">Загружаем заявки…</div>';
-  Promise.all([api('action=leads'), api('action=leads&done=1').catch(function(){ return {leads:[]}; })]).then(function(rs){
-    if (S.view !== 'leads') return; /* пока грузили — пользователь ушёл в другой раздел */
+var leadsRenderSerial=0;
+function renderLeads(quiet){
+  var body=document.getElementById('mngBody'),serial=++leadsRenderSerial;
+  if(!body||!S.token)return Promise.resolve();
+  if(!quiet)body.innerHTML='<div class="mng-empty">Загружаем заявки…</div>';
+  return Promise.all([api('action=leads'),api('action=leads&done=1')]).then(function(rs){
+    if(S.view!=='leads'||serial!==leadsRenderSerial||!S.token)return;
     body = document.getElementById('mngBody');
     if (!body) return;
     var j = rs[0], jd = rs[1] || {leads:[]};
@@ -2097,7 +2160,7 @@ function renderLeads(){
     Array.prototype.forEach.call(body.querySelectorAll('[data-dopen]'), function(b){
       b.onclick = function(){ openLeadCard(done[+b.dataset.dopen], true); };
     });
-  }).catch(function(){ body.innerHTML = '<div class="mng-empty">Не удалось загрузить заявки.</div>'; });
+  }).catch(function(){if(!quiet&&serial===leadsRenderSerial&&S.view==='leads'&&S.token)body.innerHTML='<div class="mng-empty">Не удалось загрузить заявки.</div>';});
 }
 
 /* ================= ИСТОРИЯ ДЕЙСТВИЙ (только просмотр) ================= */

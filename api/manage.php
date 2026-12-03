@@ -521,6 +521,8 @@ if ($action === 'save') {
     $svcLine = implode(' + ', $services);
     $prev=null;
     if (!$isNew) foreach ($b['items'] as $existing) if (($existing['id'] ?? '')===$id) { $prev=$existing; break; }
+    if(!$isNew&&$prev&&array_key_exists('expected_v',$body)&&(!is_int($body['expected_v'])||$body['expected_v']!==(int)($prev['v']??0)))
+        out(['ok'=>false,'reason'=>'stale_booking','err'=>'Запись изменена другим пользователем. Откройте актуальную запись.'],409);
     $prevServices=$prev['services'] ?? [$prev['service'] ?? ''];
     $assignmentChanged=$isNew || ($prev && (($prev['spec'] ?? '')!==$spec || ($prev['dir'] ?? '')!==$dir || $prevServices!==$services));
     $masterMeta=jread($F_META,[]);
@@ -924,6 +926,9 @@ if ($action === 'delete') {
     $b = book_load();
     foreach ($b['items'] as $i => $x) {
         if (($x['id'] ?? '') === $id) {
+            if(array_key_exists('expected_v',$body)&&(!is_int($body['expected_v'])||$body['expected_v']!==(int)($x['v']??0)))
+                out(['ok'=>false,'reason'=>'stale_booking','err'=>'Запись изменена другим пользователем. Откройте актуальную запись.'],409);
+            if(!empty($x['deleted']))out(['ok'=>true,'version'=>(int)$x['v'],'replayed'=>true]);
             $snap = book_snap($x);
             $info = book_info($x);
             array_splice($b['items'], $i, 1);

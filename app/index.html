@@ -625,13 +625,14 @@ renderQuick();
 function hideSplash(){$('#splash').classList.add('hide');}
 window.addEventListener('load',()=>setTimeout(hideSplash,700));
 setTimeout(hideSplash,3000);
+if(new URLSearchParams(location.search).get('open')==='account')go('s-account');
 fillProfile();
 syncRating();
 syncContent();
 refreshAppMasters();
 </script>
 
-<script defer src="/account/client-sync-v18.js?v=8.1"></script>
+<script defer src="/account/client-sync-v18.js?v=9.1"></script>
 <script defer src="/account/loyalty-preview.js?v=5.2"></script>
 </body>
 </html>

@@ -1,5 +1,11 @@
 package com.klio.salon.client.preview;
 import android.app.Activity;
+import android.Manifest;
+import android.os.Build;
+import android.content.pm.PackageManager;
+import android.webkit.JavascriptInterface;
+import com.google.firebase.FirebaseApp;
+import com.google.firebase.messaging.FirebaseMessaging;
 import android.content.Intent;
 import android.net.Uri;
 import android.net.http.SslError;
@@ -21,6 +27,14 @@ public final class MainActivity extends Activity {
     private static final String HOST="ca904736.tw1.ru";
     private static final String HOME="https://"+HOST+"/app/index.html";
     private WebView web;
+    private boolean openAccount(Intent i){return i!=null&&"account".equals(i.getStringExtra("open"));}
+    private void refreshFcm(){if(!FirebaseApp.getApps(this).isEmpty())try{FirebaseMessaging.getInstance().getToken().addOnSuccessListener(t->ClientPushService.storeToken(this,t));}catch(Exception ignored){}}
+    private final class ClientBridge {
+        @JavascriptInterface public String token(){return ClientPushService.deviceToken(MainActivity.this);}
+        @JavascriptInterface public void bind(String binding){ClientPushService.bind(MainActivity.this,binding);}
+        @JavascriptInterface public void clear(){ClientPushService.clear(MainActivity.this);}
+        @JavascriptInterface public void enable(){runOnUiThread(()->{if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},91);refreshFcm();});}
+    }
     private boolean trusted(Uri u){
         return u!=null && "https".equals(u.getScheme()) && HOST.equals(u.getHost())
             && (u.getPort()==-1||u.getPort()==443)&&u.getUserInfo()==null;
@@ -37,6 +51,7 @@ public final class MainActivity extends Activity {
         s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         s.setJavaScriptCanOpenWindowsAutomatically(false);
         CookieManager.getInstance().setAcceptCookie(true);CookieManager.getInstance().setAcceptThirdPartyCookies(web,false);
+        web.addJavascriptInterface(new ClientBridge(),"KlioClientPush");
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){
@@ -56,8 +71,10 @@ public final class MainActivity extends Activity {
             @Override public void onReceivedSslError(WebView w,SslErrorHandler h,SslError e){h.cancel();}
             @Override public void onReceivedError(WebView w,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame())Toast.makeText(MainActivity.this,"Тестовый сервер недоступен",Toast.LENGTH_LONG).show();}
         });
-        web.loadUrl(HOME);
+        refreshFcm();web.loadUrl(HOME+(openAccount(getIntent())?"?open=account":""));
     }
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(openAccount(intent)&&web!=null)web.loadUrl(HOME+"?open=account");}
+    @Override protected void onResume(){super.onResume();refreshFcm();}
     @Override protected void onPause(){CookieManager.getInstance().flush();super.onPause();}
     @Override protected void onDestroy(){if(web!=null){web.stopLoading();web.destroy();web=null;}super.onDestroy();}
     @Override public void onBackPressed(){if(web.canGoBack())web.goBack();else super.onBackPressed();}

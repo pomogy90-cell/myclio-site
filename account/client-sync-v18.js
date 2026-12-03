@@ -12,6 +12,17 @@ root.append(css);
 const view=document.createElement('div');view.className='wrap';root.append(view);
 let snapshot=null,gifts=null,tab='home',mode='login',busy=false,epoch=0,pending=null,loaded=false,errorText='';
 const ids=['zapis','bk','ct','cert','b','sh','a'];
+const nativePush=native?window.KlioClientPush:null;
+let pushBusy=false,pushKey='',pushAt=0;
+function clearPush(){pushKey='';pushAt=0;try{nativePush?.clear();}catch(e){}}
+async function syncPush(){
+ if(!nativePush||!snapshot?.client||pushBusy)return;
+ const id=snapshot.client.id,stamp=epoch;let fcm;try{fcm=nativePush.token();}catch(e){return;}
+ if(!fcm)return;
+ const key=id+'|'+fcm;if(pushKey===key&&Date.now()-pushAt<60000)return;
+ pushBusy=true;
+ try{const j=await api('push_register',{fcm});if(epoch===stamp&&snapshot?.client?.id===id&&nativePush.token()===fcm){nativePush.bind(j.binding);pushKey=key;pushAt=Date.now();}}catch(e){if(e.status===401)clearPush();}finally{pushBusy=false;}
+}
 const requestKeys=new Map();
 function keyFor(type,fields){const k=JSON.stringify([snapshot?.client?.id||'guest',type,fields]);if(!requestKeys.has(k)){if(requestKeys.size>=32)requestKeys.delete(requestKeys.keys().next().value);requestKeys.set(k,crypto.randomUUID());}return requestKeys.get(k);}
 function accepted(type,fields){requestKeys.delete(JSON.stringify([snapshot?.client?.id||'guest',type,fields]));window.dispatchEvent(new Event('klio-client-booking-accepted'));}
@@ -40,9 +51,9 @@ function fill(){
 function changed(){window.dispatchEvent(new Event('klio-client-session-changed'));}
 function install(j){
  const old=snapshot?.client;const c=j?.client;
- if(old?.id!==c?.id){clearFields();requestKeys.clear();gifts=null;tab='home';}
+ if(old?.id!==c?.id){clearPush();clearFields();requestKeys.clear();gifts=null;tab='home';}
  snapshot=j;loaded=true;
- if(c)fill();else if(old)clearFields();
+ if(c){fill();syncPush();}else{clearPush();if(old)clearFields();}
  if(old?.id!==c?.id||old?.name!==c?.name||old?.phone!==c?.phone)changed();
 }
 function msg(s){errorText=s;const el=root.querySelector('[role=status]');if(el)el.textContent=s;}
@@ -69,6 +80,7 @@ function render(force=false){
  if(tab==='visits')inner='<div class="card"><h3>Предстоящие записи</h3>'+history((snapshot.visits||[]).filter(x=>x.upcoming))+'</div><div class="card"><h3>История посещений</h3>'+history((snapshot.visits||[]).filter(x=>!x.upcoming))+'</div>';
  if(tab==='gifts')inner='<div class="card"><h3>Декабрь подарков</h3><p class="muted">Тестовая акция. Реальные условия требуют утверждения салоном.</p>'+(gifts?'<div class="grid">'+services.map(([id,t])=>{const p=gifts.prizes.find(x=>x.service===id);return '<div class="gift"><b>'+esc(t)+'</b>'+(p?'<p>'+esc(p.title)+'</p><span class="pill">'+esc(labels[p.status]||p.status)+'</span><p class="muted">До '+esc(p.expires)+'</p>':gifts.active?'<button data-draw="'+id+'">Открыть подарок</button>':'<p class="muted">Акция не активна</p>')+'</div>';}).join('')+'</div>':'<p class="muted">Загрузка подарков…</p><button data-action="refresh">Обновить</button>')+'</div>';
  if(tab==='profile')inner='<form id="profile" class="card"><h3>Мой профиль</h3><label>Имя<input name="name" required minlength="2" maxlength="80" value="'+esc(c.name)+'"></label><label>Телефон<input readonly value="'+esc(c.phone)+'"></label><label>Логин<input readonly value="'+esc(c.login)+'"></label><label>Дата рождения<input name="birthday" type="date" value="'+esc(c.birthday)+'"></label><label><input name="reminders" type="checkbox" '+(c.reminders?'checked':'')+'> Напоминания о посещениях</label><button class="primary">Сохранить</button></form>';
+ if(tab==='profile'&&nativePush)inner+='<div class="card"><button data-action="enable-push">Подключить уведомления</button><p class="muted">Подтверждения и изменения записи. Напоминания — по настройке профиля.</p></div>';
  view.innerHTML=hero+nav+inner+'<p class="notice" role="status">'+esc(errorText)+'</p><div class="row"><button data-action="refresh">Обновить</button><button data-action="logout">Выйти</button></div>';
 }
 async function refresh(force=false){
@@ -99,6 +111,7 @@ root.addEventListener('click',e=>{
  if(b.dataset.tab){tab=b.dataset.tab;errorText='';render();if(tab==='gifts')refresh(true);return;}
  if(b.dataset.draw){execute(async()=>{const j=await api('gift_draw',{service:b.dataset.draw});gifts=j.state;changed();});return;}
  if(b.dataset.action==='logout'){execute(async()=>{await api('logout');install(null);mode='login';});return;}
+ if(b.dataset.action==='enable-push'){try{nativePush?.enable();pushAt=0;syncPush();msg('Разрешите уведомления в настройках Android.');}catch(e){}return;}
  if(b.dataset.action==='refresh'){refresh(true);return;}
  if(b.dataset.action==='book'){fill();if(native&&typeof go==='function')go('s-book');else location.hash='#page-zapis';}
 });

@@ -7,8 +7,17 @@ android {
    applicationId 'com.klio.salon.client.preview'
    minSdk 24
    targetSdk 34
-   versionCode 18
-   versionName '1.0-v18-step8'
+   versionCode 19
+   versionName '1.1-v18-step9'
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
 }
+
+dependencies {
+ implementation platform('com.google.firebase:firebase-bom:33.5.1')
+ implementation 'com.google.firebase:firebase-messaging'
+ testImplementation 'junit:junit:4.13.2'
+ testImplementation 'org.robolectric:robolectric:4.14.1'
+}
+android { testOptions { unitTests.includeAndroidResources = true } }
+tasks.withType(Test).configureEach { testLogging { events 'passed', 'failed', 'skipped'; showStandardStreams = true } }

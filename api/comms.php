@@ -3,6 +3,7 @@ declare(strict_types=1);
 define('KLIO_ACCESS', true);
 require __DIR__.'/access.php';
 require_once __DIR__.'/fcm-push.php';
+require_once __DIR__.'/call-state.php';
 header('Content-Type: application/json; charset=UTF-8');
 header('Cache-Control: no-store');
 function reply($value, $status=200) {
@@ -28,6 +29,7 @@ try {
     if (!is_dir($dir) && !mkdir($dir,0700) && !is_dir($dir)) throw new RuntimeException();
     $db=new PDO('sqlite:'.$dir.'/messages.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
     $db->exec('PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, sender TEXT, dest TEXT, kind TEXT, payload TEXT, ts INTEGER); CREATE INDEX IF NOT EXISTS inbox ON events(dest,id); CREATE TABLE IF NOT EXISTS phones(uid TEXT PRIMARY KEY, number TEXT)');
+    kc_schema($db);
     if ($_SERVER['REQUEST_METHOD']==='GET') {
         foreach ($db->query('SELECT uid,number FROM phones') as $p)
             if (isset($contacts[$p['uid']])) $contacts[$p['uid']]['phone']=$p['number'];
@@ -66,10 +68,16 @@ try {
     $db->exec('CREATE TABLE IF NOT EXISTS event_counter(n INTEGER NOT NULL)');
     $db->exec('BEGIN IMMEDIATE');
     try {
+        if($kind!=='message'){
+            $decision=kc_transition($db,$id,$dest,$kind,$data,$now);
+            if(isset($decision['error'])){$db->exec('ROLLBACK');reply(['error'=>$decision['error']],$decision['status']);}
+            if(isset($decision['replay'])){$db->exec('COMMIT');reply(['ok'=>true,'id'=>$decision['replay'],'replayed'=>true]);}
+        }
         $db->exec('INSERT INTO event_counter(n) SELECT COALESCE(MAX(id),0) FROM events HAVING NOT EXISTS (SELECT 1 FROM event_counter)');
         $db->exec('UPDATE event_counter SET n=MAX(n,(SELECT COALESCE(MAX(id),0) FROM events))+1');
         $eventId=(int)$db->query('SELECT n FROM event_counter')->fetchColumn();
         $db->prepare('INSERT INTO events(id,sender,dest,kind,payload,ts) VALUES(?,?,?,?,?,?)')->execute([$eventId,$id,$dest,$kind,json_encode($data),$now]);
+        if($kind!=='message')kc_record($db,$id,$dest,$kind,$data,$eventId);
         $db->exec('COMMIT');
     }catch(Throwable $e){$db->exec('ROLLBACK');throw $e;}
     if(in_array($kind,['message','offer','end'],true)){

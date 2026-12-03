@@ -17,6 +17,8 @@ function tx_usn_year(array $s,int $year,array $b):array{
  $correction=$b['correction']??'0';if(!is_string($correction)||!preg_match('/^(0|[1-9]\d{0,2})$/D',$correction))throw new InvalidArgumentException('Номер корректировки.');
  $basis=tx_text($b['allocation_basis']??null,500);
  $fixed=tx_rub(fin_money($b['fixed']??''));$one=tx_rub(fin_money($b['one_current']??''));$prior=tx_rub(fin_money($b['one_prior']??''));
+ $fixed_limit=$year===2026?57390:53658;$one_limit=$year===2026?321818:300888;
+ if($fixed>$fixed_limit||$one>$one_limit||$prior>($year===2026?300888:277571))throw new InvalidArgumentException('Взносы превышают годовой предел.');
  $lost=tx_rub(fin_money($b['prior_loss']??''));if($income&&$lost)throw new InvalidArgumentException('Перенос убытков только для УСН Д-Р.');
  $contrib=[];for($i=1;$i<=4;$i++)$contrib[]=tx_rub(fin_money($b['contrib'.$i]??''));
  for($i=1;$i<4;$i++)if($contrib[$i]<$contrib[$i-1])throw new InvalidArgumentException('Взносы вводятся нарастающим итогом.');
@@ -90,5 +92,5 @@ function tx_annual_package(array $s,array $c,array $b):array{
  if(!$check['valid'])$block[]=$check['reason'];
  // Until official control ratios are independently verified, no filing-ready XML.
  $block[]='Требуется независимая проверка контрольных соотношений ФНС и полноты взносов.';
- return ['ok'=>true,'from'=>$year.'-01-01','to'=>$year.'-12-31','schema'=>'klio-usn-5.09-review','status'=>'draft','official_ready'=>false,'calculation'=>$a,'xsd'=>$check,'blockers'=>$block,'xml_preview'=>$xml];
+ return ['ok'=>true,'from'=>$year.'-01-01','to'=>$year.'-12-31','schema'=>'klio-usn-5.09-review','notification_rows'=>array_map(fn($i)=>['period'=>['34/01','34/02','34/03'][$i],'year'=>$year,'oktmo'=>$a['cfg']['oktmo'],'amount_rub'=>$a['quarters'][$i]['delta']],range(0,2)),'status'=>'draft','official_ready'=>false,'calculation'=>$a,'xsd'=>$check,'blockers'=>$block,'xml_preview'=>$xml];
 }

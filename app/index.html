@@ -579,10 +579,10 @@ function syncRating(){
 async function postLeadApp(type, fields){
   try{
     const ctl=new AbortController(); const tm=setTimeout(()=>ctl.abort(),9000);
-    const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type,fields,page:'app',ts:Date.now()}),signal:ctl.signal});
+    const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type,fields,page:'app',ts:Date.now(),request_id:window.KlioClientAccount?.keyFor(type,fields)}),signal:ctl.signal});
     clearTimeout(tm);
     const d=await r.json().catch(()=>({}));
-    const ok=!!(r.ok&&d&&d.status==='accepted');if(ok)window.dispatchEvent(new Event('klio-client-booking-accepted'));return ok;
+    const ok=!!(r.ok&&d&&d.status==='accepted');if(ok)window.KlioClientAccount?.accepted(type,fields);if(r.status===401)window.KlioClientAccount?.refresh(true);return ok;
   }catch(e){return false;}
 }
 function bookFields(nameSel,phoneSel,chipBox,mBox,dSel,tSel){

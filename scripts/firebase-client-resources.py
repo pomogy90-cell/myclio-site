@@ -4,8 +4,9 @@ import json, os, pathlib, re, sys, xml.etree.ElementTree as ET
 role,project,package=sys.argv[1:]
 roles={"owner":"com.klio.salon.manage.ownerpreview","employee":"com.klio.salon.employee.preview","client":"com.klio.salon.client.preview"}
 if roles.get(role)!=package:raise SystemExit("Role/package mismatch")
-expected=os.environ.get("KLIO_STAGING_FIREBASE_PROJECT_ID","")
-raw=os.environ.get("KLIO_STAGING_"+role.upper()+"_GOOGLE_SERVICES_JSON","")
+raw=os.environ.get("KLIO_STAGING_"+role.upper()+"_GOOGLE_SERVICES_JSON","") or os.environ.get("KLIO_STAGING_GOOGLE_SERVICES_JSON","")
+expected=os.environ.get("KLIO_STAGING_FIREBASE_PROJECT_ID","") or ("klio-test-f6099" if raw else "")
+if expected and expected!="klio-test-f6099":raise SystemExit("Unexpected staging Firebase project")
 required=os.environ.get("KLIO_REQUIRE_STAGING_FCM","0")=="1"
 dest=pathlib.Path(project)/"app/src/main/res/values/klio_staging_firebase.xml"
 if not raw or not expected:

@@ -96,6 +96,7 @@ jobs:
       - name: Configure client staging Firebase resources
         env:
           KLIO_STAGING_FIREBASE_PROJECT_ID: ${{ vars.KLIO_STAGING_FIREBASE_PROJECT_ID }}
+          KLIO_STAGING_GOOGLE_SERVICES_JSON: ${{ secrets.KLIO_STAGING_GOOGLE_SERVICES_JSON }}
           KLIO_STAGING_CLIENT_GOOGLE_SERVICES_JSON: ${{ secrets.KLIO_STAGING_CLIENT_GOOGLE_SERVICES_JSON }}
           KLIO_REQUIRE_STAGING_FCM: ${{ vars.KLIO_REQUIRE_STAGING_FCM }}
         run: python3 scripts/firebase-client-resources.py client android/client-preview com.klio.salon.client.preview
@@ -150,6 +151,7 @@ jobs:
         env:
           ROLE: ${{ matrix.role }}
           KLIO_STAGING_FIREBASE_PROJECT_ID: ${{ vars.KLIO_STAGING_FIREBASE_PROJECT_ID }}
+          KLIO_STAGING_GOOGLE_SERVICES_JSON: ${{ secrets.KLIO_STAGING_GOOGLE_SERVICES_JSON }}
           KLIO_STAGING_OWNER_GOOGLE_SERVICES_JSON: ${{ secrets.KLIO_STAGING_OWNER_GOOGLE_SERVICES_JSON }}
           KLIO_STAGING_EMPLOYEE_GOOGLE_SERVICES_JSON: ${{ secrets.KLIO_STAGING_EMPLOYEE_GOOGLE_SERVICES_JSON }}
           KLIO_REQUIRE_STAGING_FCM: ${{ vars.KLIO_REQUIRE_STAGING_FCM }}

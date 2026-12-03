@@ -24,7 +24,13 @@ with tempfile.TemporaryDirectory(prefix="klio-tax-") as tmp:
                 r=ctx.request.get(path+"?action="+action+query,headers=headers) if body is None else ctx.request.post(path,data={"action":action}|body,headers=headers)
                 assert r.status==status,(action,r.status,r.text()[:400]);return r.json()
             owner=call("login",{"login":"owner-fixture","password":pw,"audience":"management"})["token"]
-            admin=call("login",{"login":"admin-fixture","password":apw,"audience":"management"})["token"]
+            ap=browser.new_context().new_page()
+            ap.goto(origin+"/admin/index.php")
+            ap.locator('[name=login]').fill("admin-fixture");ap.locator('[name=password]').fill(apw)
+            ap.locator('button[type=submit],form button').first.click()
+            ap.goto(origin+"/admin/index.php?p=salon")
+            admin=ap.locator("#klioManage").get_attribute("data-token")
+            assert call("whoami",token=admin)["role"]=="administrator"
             call("finance_tax_report",status=403,token=admin)
             call("finance_tax_setting",{"op":"bad-admin"},status=403,token=admin)
             setting={"op":"setting-2025","mode":"psn","entity":"ip","start":"2025-01-01","name":"Тест ИП","inn":"770000000001","oktmo":"45300000","ifns":"7701","region":"Москва","basis":"Тестовый патент","patent_number":"fixture-25","patent_activity":"Парикмахерские услуги","patent_address":"Тестовый адрес","patent_from":"2025-01-01","patent_to":"2025-12-31","patent_cost":"12000"}

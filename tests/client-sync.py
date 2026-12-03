@@ -72,7 +72,9 @@ with tempfile.TemporaryDirectory(prefix="klio-client-sync-") as tmp:
             expect(w.locator("#zapisName")).to_have_value("Клиент А",timeout=15000)
             expect(w.locator("#zapisPhone")).to_have_value("+79000000001")
             w.locator("#zapisService").select_option("Педикюр")
-            w.locator("#zapisDetail").select_option(label=service+" · 3500")
+            w.locator("#zapisForm .kl-service-trigger").click()
+            w.locator("#zapisDetail-panel .kl-service-option").filter(has_text=service).click()
+            assert json.loads(w.locator("#zapisDetail").input_value())==[direction,service]
             w.locator("#zapisDateD").fill(day);w.locator("#zapisDateT").fill("10:00");w.locator("#zapisPd").check()
             w.locator("#zapisForm button[type=submit]").click();expect(w.locator("#zapisOk")).to_be_visible(timeout=15000)
             a.locator('.nav [data-go="s-book"]').click()

@@ -333,6 +333,58 @@ ka_create($o,['login'=>'other-fixture','password'=>getenv('FIX_OTHER'),'name'=>'
         assert signal(emp,a["me"],"end",{"call":call})["ok"]
         assert {"offer","answer","ice","end"}<={x["kind"] for x in contacts(admin)["events"]}
         print("PASS bidirectional messages and call signaling (not actual audio)",flush=True)
+        # Exercise the actual application JS and the real localhost signaling API.
+        # The receiver is closed until the call has already been placed.
+        if os.environ.get("KLIO_BROWSER_COMMS")=="1":
+            from playwright.sync_api import sync_playwright, expect
+            with sync_playwright() as pw:
+                br=pw.chromium.launch(headless=True,args=["--no-sandbox","--use-fake-device-for-media-stream","--use-fake-ui-for-media-stream","--autoplay-policy=no-user-gesture-required"])
+                def open_app(token,role):
+                    ctx=br.new_context(permissions=["microphone"])
+                    ctx.route("**/*",lambda route: route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
+                    ctx.add_init_script("""window.__klioPeers=[];const Native=window.RTCPeerConnection;
+                    window.RTCPeerConnection=class extends Native{constructor(config){super({...config,iceServers:[]});window.__klioPeers.push(this);}};""")
+                    ctx.add_init_script("sessionStorage.setItem('klio_employee_token',"+json.dumps(token)+");" if role=="employee" else "localStorage.setItem('klio_manage',"+json.dumps(json.dumps({"token":token,"name":"Тест Владелец"}))+");")
+                    page=ctx.new_page()
+                    page.goto(origin+("/employee/index.html" if role=="employee" else "/app/manage.html") + "?src=app&open=comms")
+                    return ctx,page
+                def ready(page,contact):
+                    expect(page.locator("#klioComms")).to_be_visible(timeout=15000)
+                    page.wait_for_function("(id)=>!!document.querySelector('#klioComms select option[value='+CSS.escape(id)+']')",arg=contact,timeout=15000)
+                    page.locator("#klioComms select").select_option(contact)
+                def stream_ok(page):
+                    page.wait_for_function("""async()=>{const pc=window.__klioPeers.at(-1);if(!pc||pc.connectionState!=='connected')return false;
+                    let input=0,output=0;for(const r of (await pc.getStats()).values()){if(r.kind!=='audio')continue;if(r.type==='inbound-rtp')input+=r.bytesReceived||0;if(r.type==='outbound-rtp')output+=r.bytesSent||0;}return input>0&&output>0;}""",timeout=25000)
+                oc,op=open_app(owner,"owner")
+                ready(op,e["me"])
+                op.locator('#klioComms [data-act="dial"]').click()
+                expect(op.locator("#klioComms aside")).to_contain_text("Соединение")
+                op.wait_for_function("()=>window.__klioPeers.length>0 && !!window.__klioPeers.at(-1).localDescription",timeout=15000)
+                # Do not open the recipient before a persisted offer exists.
+                for attempt in range(30):
+                    if any(row["kind"]=="offer" and row["sender"]==o["me"] for row in contacts(emp)["events"]):break
+                    time.sleep(.2)
+                else:raise AssertionError("Owner offer was not persisted")
+                ec,ep=open_app(emp,"employee")
+                ready(ep,o["me"])
+                expect(ep.locator('#klioComms [data-act="accept"]')).to_be_visible(timeout=15000)
+                ep.locator('#klioComms [data-act="accept"]').click()
+                stream_ok(op);stream_ok(ep)
+                ep.locator('#klioComms [data-act="mute"]').click()
+                expect(ep.locator('#klioComms [data-act="mute"]')).to_have_text("Включить микрофон")
+                ep.locator('#klioComms [data-act="end"]').click()
+                expect(op.locator('#klioComms [data-act="end"]')).to_have_count(0,timeout=15000)
+                print("PASS real owner-to-employee WebRTC audio both directions; receiver opens after offer; mute and hangup",flush=True)
+                ready(ep,o["me"]);ready(op,e["me"])
+                ep.locator('#klioComms [data-act="dial"]').click()
+                expect(op.locator('#klioComms [data-act="accept"]')).to_be_visible(timeout=15000)
+                op.locator('#klioComms [data-act="accept"]').click()
+                stream_ok(op);stream_ok(ep)
+                op.locator('#klioComms [data-act="end"]').click()
+                expect(ep.locator('#klioComms [data-act="end"]')).to_have_count(0,timeout=15000)
+                print("PASS real employee-to-owner WebRTC audio both directions and remote hangup",flush=True)
+                oc.close();ec.close();br.close()
+
         devices={r:"fixture-token-"+r+"-"+"a"*32 for r in ("owner","admin","employee","other")}
         for role,token in zip(devices,(owner,admin,emp,other)):
             response=manage("push_register",token,{"fcm":devices[role]})

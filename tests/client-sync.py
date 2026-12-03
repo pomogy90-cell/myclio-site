@@ -1,0 +1,131 @@
+"""Stage 8: real client account API, two independent browser sessions and CRM.
+Only synthetic customers and private temporary SQLite. No live endpoints."""
+import datetime,hashlib,json,os,pathlib,secrets,shutil,socket,sqlite3,subprocess,tempfile,time,urllib.request
+from playwright.sync_api import sync_playwright,expect
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+with tempfile.TemporaryDirectory(prefix="klio-client-sync-") as tmp:
+    site=pathlib.Path(tmp)/"site"
+    shutil.copytree(ROOT,site,ignore=shutil.ignore_patterns(".git","data","content.json"))
+    data=site/"api/data";data.mkdir()
+    master="Тест Мастер";mid="fixture-master";service="Педикюр тест";direction="Педикюр"
+    (site/"api/content.json").write_text(json.dumps({"prices":[{"cat":direction,"rows":[[service,"3500"]]}]},ensure_ascii=False))
+    (data/"manage-meta.json").write_text(json.dumps({"master_profiles":[{"id":mid,"name":master,"active":True,"configured":True,"services":[{"dir":direction,"name":service}]}],"specialists":[master],"v":1},ensure_ascii=False))
+    pwd=secrets.token_urlsafe(24);ownerpw=secrets.token_urlsafe(24)
+    subprocess.run(["php","-r","define('KLIO_ACCESS',true);require 'api/access.php';ka_bootstrap('owner-fixture',getenv('FIX_OWNER'),'Владелец тест');"],cwd=site,env=os.environ|{"FIX_OWNER":ownerpw},check=True)
+    with socket.socket() as s:s.bind(("127.0.0.1",0));port=s.getsockname()[1]
+    origin=f"http://127.0.0.1:{port}"
+    server=subprocess.Popen(["php","-S",f"127.0.0.1:{port}","-t",str(site)],env=os.environ|{"KLIO_CLIENT_TEST":"1","KLIO_LOYALTY_TEST":"1","KLIO_STAGING_PUSH_ENABLED":"0"},stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(50):
+            try:urllib.request.urlopen(origin+"/",timeout=1).close();break
+            except OSError:time.sleep(.1)
+        day=(datetime.date.today()+datetime.timedelta(days=2)).isoformat()
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(headless=True,args=["--no-sandbox"])
+            def ctx():
+                c=browser.new_context(viewport={"width":430,"height":932},service_workers="block")
+                c.route("**/*",lambda r:r.continue_() if r.request.url.startswith(origin+"/") else r.abort())
+                return c
+            web=ctx();app=ctx();other=ctx()
+            def request(c,path,body,status=200,headers=None):
+                r=c.request.post(origin+path,data=body,headers={"Origin":origin,"Sec-Fetch-Site":"same-origin"}|(headers or {}))
+                assert r.status==status,(path,r.status,status,r.text()[:300])
+                return r.json()
+            def account(c,action,status=200,**kw):return request(c,"/api/client-account.php",{"action":action}|kw,status)
+            w=web.new_page();w.goto(origin+"/#page-account")
+            box=w.locator("#klio-client-account")
+            expect(box.get_by_role("button",name="Регистрация",exact=True)).to_be_visible(timeout=15000)
+            box.get_by_role("button",name="Регистрация",exact=True).click()
+            box.locator('[name=name]').fill("Клиент А")
+            box.locator('[name=phone]').fill("9000000001")
+            box.locator('[name=login]').fill("client-fixture-a")
+            box.locator('[name=password]').fill(pwd);box.locator('[name=consent]').check()
+            box.get_by_role("button",name="Создать личный кабинет").click()
+            expect(box.get_by_text("Здравствуйте, Клиент А")).to_be_visible(timeout=15000)
+            me=account(web,"me");cid=me["client"]["id"]
+            assert me["client"]["phone"]=="+79000000001" and me["history_status"]=="available"
+            assert web.cookies()[0] # session is checked by exact name below
+            cookie=next(x for x in web.cookies() if x["name"]=="klio_client_session");assert cookie["httpOnly"] and cookie["sameSite"]=="Lax"
+            a=app.new_page();a.goto(origin+"/app/index.html")
+            a.locator('.nav [data-go="s-more"]').click()
+            a.locator('#s-more [data-go="s-account"]').click()
+            ab=a.locator("#klio-client-account")
+            expect(ab.locator('[name=login]')).to_be_visible(timeout=15000)
+            ab.locator('[name=login]').fill("client-fixture-a");ab.locator('[name=password]').fill(pwd)
+            ab.get_by_role("button",name="Войти",exact=True).click()
+            expect(ab.get_by_text("Здравствуйте, Клиент А")).to_be_visible(timeout=15000)
+            assert account(app,"me")["client"]["id"]==cid
+            assert account(other,"register",201,name="Клиент Б",phone="+79000000002",login="client-fixture-b",password=pwd,consent=True)["client"]["id"]!=cid
+            account(other,"register",409,name="Дубль",phone="+79000000001",login="another-fixture",password=pwd,consent=True)
+            account(other,"register",409,name="Дубль",phone="+79000000003",login="CLIENT-FIXTURE-A",password=pwd,consent=True)
+            request(other,"/api/client-account.php",{"action":"me"},403,{"Origin":"https://example.invalid"})
+            print("PASS actual site registration, independent client app login, same stable ID, duplicate and foreign origin rejection",flush=True)
+            # Test V4 gift issuance and exact projection through existing loyalty ledger.
+            dbpath=site.parent/(".klio-client-"+hashlib.sha256(str(site/"api").encode()).hexdigest()[:16])/"clients.sqlite"
+            with sqlite3.connect(dbpath) as d:
+                d.execute("INSERT INTO client_gift_coupons VALUES(?,?,?,?,?,?,?,?)",("christmas-2026",cid,"pedicure","Скидка 20%","fixture-private",1,"2099-01-01","active"))
+            g=account(web,"gift_state");assert len(g["prizes"])==1 and g["prizes"][0]["status"]=="active"
+            assert not account(other,"gift_state")["prizes"]
+            assert request(app,"/api/loyalty-quote.php",{"direction":direction,"service":service,"date":day})["quote"]["total"]==2800
+            # Both user-facing pages submit using their actual controls.
+            w.goto(origin+"/#page-zapis")
+            expect(w.locator("#zapisName")).to_have_value("Клиент А",timeout=15000)
+            expect(w.locator("#zapisPhone")).to_have_value("+79000000001")
+            w.locator("#zapisService").select_option("Педикюр")
+            w.locator("#zapisDetail").select_option(label=service+" · 3500")
+            w.locator("#zapisDateD").fill(day);w.locator("#zapisDateT").fill("10:00");w.locator("#zapisPd").check()
+            w.locator("#zapisForm button[type=submit]").click();expect(w.locator("#zapisOk")).to_be_visible(timeout=15000)
+            a.locator('.nav [data-go="s-book"]').click()
+            expect(a.locator("#bName")).to_have_value("Клиент А")
+            a.locator('#bChips [data-n="Педикюр"]').click()
+            a.locator("#bDetail").select_option(label=service+" · 3500")
+            a.locator("#bDate").fill(day);a.locator("#bTime").select_option("10:00")
+            a.locator("#bSend").click()
+            expect(a.locator("#s-success")).to_have_class("screen active",timeout=15000)
+            leads=[json.loads(x) for x in (data/"leads.jsonl").read_text().splitlines()]
+            assert len(leads)==2 and {x["source"] for x in leads}=={"site","app"}
+            assert all(x["client_id"]==cid and x["name"]=="Клиент А" and x["request_id"] for x in leads)
+            assert not (data/"bookings.json").exists()
+            assert len(account(web,"me")["requests"])==2 and not account(app,"me")["visits"]
+            assert not account(other,"me")["requests"]
+            print("PASS actual site and app submissions share identity, independent requests at same time, pending history and account isolation",flush=True)
+            # Request retry, spoofed IDs and phone cannot access another customer.
+            fields={"Имя":"Подмена","Телефон":"+79000000002","client_id":"b"*32,"Услуга":service,"Направление":direction,"Желаемая дата":day,"Желаемое время":"14:00"}
+            payload={"type":"Запись","page":"app","fields":fields,"request_id":"fixture-client-retry-0001"}
+            x=request(app,"/api/lead.php",payload);y=request(app,"/api/lead.php",payload)
+            assert x["id"]==y["id"] and y["replayed"]
+            last=json.loads((data/"leads.jsonl").read_text().splitlines()[-1]);assert last["client_id"]==cid and last["phone"]=="79000000001"
+            staff=ctx()
+            token=request(staff,"/api/manage.php",{"action":"login","login":"owner-fixture","password":ownerpw,"audience":"management"})["token"]
+            def save(**kw):return request(staff,"/api/manage.php",{"action":"save","source_lead":leads[0]["id"],"client":"Клиент А","phone":"79000000001","spec":master,"dir":direction,"service":service,"date":day,"start":"10:00","end":"11:30","price":3500}|kw,headers={"X-Token":token})["item"]
+            booking=save()
+            assert booking["price"]==2800
+            j=account(app,"me");assert len(j["visits"])==1 and j["visits"][0]["status"]=="confirmed" and j["visits"][0]["end"]=="11:30"
+            assert account(web,"gift_state")["prizes"][0]["status"]=="reserved"
+            save(id=booking["id"],done=True,amount=2800,pay="cash",reward=500)
+            assert account(web,"me")["visits"][0]["status"]=="completed"
+            assert account(app,"gift_state")["prizes"][0]["status"]=="used"
+            assert not account(other,"me")["visits"]
+            assert "reward" not in json.dumps(account(web,"me"))
+            a.locator('.nav [data-go="s-more"]').click();a.locator('#s-more [data-go="s-account"]').click()
+            ab.get_by_role("button",name="Посещения",exact=True).click()
+            expect(ab.get_by_text("Услуга оказана",exact=True)).to_be_visible(timeout=15000)
+            ab.get_by_role("button",name="Подарки и скидки").click()
+            expect(ab.get_by_text("Использован",exact=True)).to_be_visible(timeout=15000)
+            print("PASS CRM confirmation, discount reservation and consumption, client app history and coupon view",flush=True)
+            # Fail closed when CRM is temporarily corrupted without losing account.
+            p=data/"bookings.json";old=p.read_bytes();p.write_text("{invalid")
+            assert account(web,"me")["history_status"]=="unavailable"
+            p.write_bytes(old)
+            # Logout app only: web session remains independently authenticated.
+            ab.get_by_role("button",name="Выйти",exact=True).click()
+            expect(ab.locator('[name=login]')).to_be_visible(timeout=15000)
+            a.locator('.nav [data-go="s-book"]').click()
+            expect(a.locator("#bName")).to_have_value("")
+            expect(a.locator("#bPhone")).to_have_value("")
+            account(app,"me",401);assert account(web,"me")["client"]["id"]==cid
+            assert a.evaluate("localStorage.getItem('klio_prof')") is None
+            print("PASS unavailable history distinct from empty, app logout clears personal fields and leaves web session intact",flush=True)
+            browser.close()
+    finally:
+        server.terminate();server.wait(timeout=5)

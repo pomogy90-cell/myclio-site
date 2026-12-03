@@ -5,7 +5,7 @@ require_once __DIR__.'/access.php';
 require_once __DIR__.'/push-routing.php';
 function fcm_config(){
     if(getenv('KLIO_STAGING_PUSH_ENABLED')!=='1')return [];
-    if(PHP_SAPI!=='cli'&&!in_array(strtolower($_SERVER['HTTP_HOST']??''),['ca904736.tw1.ru','test.ca904736.tw1.ru'],true))return [];
+    if(PHP_SAPI!=='cli'&&!in_array(strtolower($_SERVER['HTTP_HOST']??''),['test.ca904736.tw1.ru'],true))return [];
     $expected=getenv('KLIO_STAGING_FIREBASE_PROJECT_ID')?:'';
     if(!preg_match('/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/D',$expected))return [];
     $root=realpath(dirname(__DIR__));$path=getenv('KLIO_STAGING_FCM_FILE')?:'';

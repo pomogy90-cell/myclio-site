@@ -2,7 +2,7 @@
 User authorized preparation for online acceptance on the isolated Timeweb test site. Production myclio.ru and Windows remain untouched.
 
 ## Required access
-The Firebase connector is not connected; the linked workstation is offline. GitHub alone cannot deploy to the Timeweb account or configure its cron. Do not copy production customer data into staging. Use HTTPS with valid TLS; do not bypass certificate checks. Existing Android shells are pinned to https://ca904736.tw1.ru. Confirm this is the isolated stage host before publishing any code.
+The Firebase connector is not connected; the linked workstation is offline. GitHub alone cannot deploy to the Timeweb account or configure its cron. Do not copy production customer data into staging. Use HTTPS with valid TLS; do not bypass certificate checks. All three candidate Android shells target only https://test.ca904736.tw1.ru (Timeweb myclio_test/public_html). CI independently checks TLS and public test routes. Do not publish until the vhost and certificate are verified. Existing production Firebase project klio-salon is not presumed to be a separate test project.
 
 ## Firebase
 Create or select a dedicated non-production project. Register these Android package names exactly:

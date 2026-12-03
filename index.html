@@ -777,7 +777,7 @@ function maskPhone(inp){
 document.querySelectorAll('input[type="tel"]').forEach(maskPhone);
 
 /* Отправка заявки: POST /api/lead → «принято» только после подтверждения сервера; WhatsApp — добровольный резерв */
-var LEAD_ENDPOINT = '/api/lead';
+var LEAD_ENDPOINT = '/api/lead.php';
 var WA_LEAD = 'https://wa.me/79295223439?text=';
 function leadMsg(type, f){
   var lines = ['Заявка с сайта КЛИО · '+type];

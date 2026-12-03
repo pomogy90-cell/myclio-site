@@ -4,11 +4,21 @@ if(!defined('KLIO_ACCESS'))define('KLIO_ACCESS',true);
 require_once __DIR__.'/access.php';
 require_once __DIR__.'/push-routing.php';
 function fcm_config(){
-    if(getenv('KLIO_STAGING_PUSH_ENABLED')!=='1')return [];
     if(PHP_SAPI!=='cli'&&!in_array(strtolower($_SERVER['HTTP_HOST']??''),['klio-test.tw1.ru'],true))return [];
+    $root=realpath(dirname(__DIR__));if(!$root)return [];
+    $enabled=getenv('KLIO_STAGING_PUSH_ENABLED');
     $expected=getenv('KLIO_STAGING_FIREBASE_PROJECT_ID')?:'';
-    if(!preg_match('/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/D',$expected))return [];
-    $root=realpath(dirname(__DIR__));$path=getenv('KLIO_STAGING_FCM_FILE')?:'';
+    $path=getenv('KLIO_STAGING_FCM_FILE')?:'';
+    // Shared-host fallback: explicit private marker, only the named staging tree.
+    // An explicit environment setting (including 0) always takes precedence.
+    if($enabled===false&&basename($root)==='public_html'&&basename(dirname($root))==='myclio_test'){
+        $dir=dirname($root).'/firebase_private';
+        $marker=$dir.'/enable-fcm';
+        if(realpath($dir)===$dir&&realpath($marker)===$marker&&is_file($marker)&&is_readable($marker)&&((fileperms($marker)&0077)===0)&&trim((string)file_get_contents($marker))==='1'){
+            $enabled='1';$expected='klio-test-f6099';$path=$dir.'/service-account.json';
+        }
+    }
+    if($enabled!=='1'||!preg_match('/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/D',$expected))return [];
     $p=$path?realpath($path):false;
     if(!$root||!$p||!is_file($p)||$p===$root||str_starts_with($p,$root.DIRECTORY_SEPARATOR))return [];
     $perms=fileperms($p);if($perms===false||($perms&0077)!==0)return [];

@@ -24,12 +24,14 @@ jobs:
         run: python3 tests/lead-client-identity.py
       - name: Step 2 regression
         run: python3 tests/lead-booking-contract.py
-      - name: Cross-channel and CRM recovery integration tests
-        run: python3 tests/cross-channel.py
       - name: Install browser runner
         run: |
           python3 -m pip install playwright==1.51.0
           python3 -m playwright install --with-deps chromium
+      - name: Cross-channel, CRM recovery and real WebRTC audio integration
+        env:
+          KLIO_BROWSER_COMMS: "1"
+        run: python3 tests/cross-channel.py
       - name: Admin panel browser integration
         run: python3 tests/admin-panel-live.py
       - name: Coupon quote, reserve, release and consume HTTP integration

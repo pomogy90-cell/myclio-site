@@ -90,6 +90,28 @@ with tempfile.TemporaryDirectory(prefix="klio-client-sync-") as tmp:
             assert not (data/"bookings.json").exists()
             assert len(account(web,"me")["requests"])==2 and not account(app,"me")["visits"]
             assert not account(other,"me")["requests"]
+            if os.environ.get("KLIO_STAGE9")=="1":
+                device_a="fixture-client-a-"+"a"*32;device_b="fixture-client-b-"+"b"*32
+                binding=account(app,"push_register",fcm=device_a)
+                assert binding["ok"] and not binding["delivery_enabled"]
+                assert account(other,"push_register",fcm=device_b)["binding"]!=binding["binding"]
+                request(app,"/api/client-account.php",{"action":"push_register","fcm":"bad"},400)
+                def client_targets(ev):
+                    code="require 'api/fcm-push.php'; echo json_encode(kp_targets(json_decode(stream_get_contents(STDIN),true)));"
+                    return json.loads(subprocess.check_output(["php","-r",code],cwd=site,input=json.dumps(ev).encode()))
+                base_event={"obj":"booking","type":"create","seq":9001,"t":int(time.time()),"client_id":cid,"oid":"fixture-booking","info":"private name"}
+                t=client_targets(base_event)
+                assert set(t)=={device_a} and t[device_a]["role"]=="client" and t[device_a]["open"]=="account" and "private name" not in json.dumps(t)
+                for typ in ("cancel","delete","reschedule","return"):
+                    assert set(client_targets(base_event|{"type":typ}))=={device_a}
+                for typ in ("reward_change","pay_new","price_change","edit"):
+                    assert not client_targets(base_event|{"type":typ})
+                for obj in ("lead","cash","finance","access","comms"):
+                    assert not client_targets(base_event|{"obj":obj,"recipient":cid})
+                assert not client_targets(base_event|{"client_id":None,"phone":"79000000001"})
+                assert set(client_targets(base_event|{"client_id":account(other,"me")["client"]["id"]}))=={device_b}
+                print("PASS stage9 client push routing: authenticated device, own booking status, no staff/finance/call/phone linking",flush=True)
+
             print("PASS actual site and app submissions share identity, independent requests at same time, pending history and account isolation",flush=True)
             # Request retry, spoofed IDs and phone cannot access another customer.
             fields={"Имя":"Подмена","Телефон":"+79000000002","client_id":"b"*32,"Услуга":service,"Направление":direction,"Желаемая дата":day,"Желаемое время":"14:00"}
@@ -104,6 +126,28 @@ with tempfile.TemporaryDirectory(prefix="klio-client-sync-") as tmp:
             assert booking["price"]==2800
             j=account(app,"me");assert len(j["visits"])==1 and j["visits"][0]["status"]=="confirmed" and j["visits"][0]["end"]=="11:30"
             assert account(web,"gift_state")["prizes"][0]["status"]=="reserved"
+            if os.environ.get("KLIO_STAGE9")=="1":
+                from zoneinfo import ZoneInfo
+                start=(datetime.datetime.now(ZoneInfo("Europe/Moscow"))+datetime.timedelta(hours=4)).replace(second=0,microsecond=0)
+                # Use a separate temporary confirmed booking record; restore original immediately.
+                p=data/"bookings.json";original=p.read_bytes()
+                fixture=json.loads(original)
+                reminder_item=dict(fixture["items"][0],id="fixture-reminder",date=start.date().isoformat(),start=start.strftime("%H:%M"),client_id=cid)
+                fixture["items"].append(reminder_item);p.write_text(json.dumps(fixture))
+                def remind():
+                    code="require 'api/fcm-push.php'; echo kp_enqueue_reminders(kp_outbox_db(),time());"
+                    return int(subprocess.check_output(["php","-r",code],cwd=site))
+                try:
+                    assert remind()==0
+                    account(web,"update_profile",name="Клиент А",birthday="",reminders=True)
+                    assert remind()==1 and remind()==0
+                    # Revocation after enqueue is revalidated before mock delivery.
+                    account(web,"update_profile",name="Клиент А",birthday="",reminders=False)
+                    code="require 'api/fcm-push.php'; $s=kp_outbox_drain(kp_outbox_db(),fn()=>[200,'synthetic'],time()); if($s['revoked']!==1)exit(1);"
+                    subprocess.run(["php","-r",code],cwd=site,check=True)
+                finally:p.write_bytes(original)
+                print("PASS stage9 opt-in reminder window, deduplication and revocation before delivery",flush=True)
+
             save(id=booking["id"],done=True,amount=2800,pay="cash",reward=500)
             assert account(web,"me")["visits"][0]["status"]=="completed"
             assert account(app,"gift_state")["prizes"][0]["status"]=="used"
@@ -126,6 +170,10 @@ with tempfile.TemporaryDirectory(prefix="klio-client-sync-") as tmp:
             expect(a.locator("#bName")).to_have_value("")
             expect(a.locator("#bPhone")).to_have_value("")
             account(app,"me",401);assert account(web,"me")["client"]["id"]==cid
+            if os.environ.get("KLIO_STAGE9")=="1":
+                assert not client_targets(base_event)
+                print("PASS stage9 client logout revokes push binding",flush=True)
+
             assert a.evaluate("localStorage.getItem('klio_prof')") is None
             print("PASS unavailable history distinct from empty, app logout clears personal fields and leaves web session intact",flush=True)
             browser.close()

@@ -77,6 +77,10 @@ jobs:
           else
             PROJECT=native-source/android/klio-employee-preview
             PACKAGE=com.klio.salon.employee.preview
+            mkdir -p "$PROJECT/app/src/main/res/drawable"
+            if [ ! -e "$PROJECT/app/src/main/res/drawable/ic_launcher.png" ] && [ ! -e "$PROJECT/app/src/main/res/drawable/ic_launcher.xml" ]; then
+              cp img/klio-logo-200.jpg "$PROJECT/app/src/main/res/drawable/ic_launcher.jpg"
+            fi
           fi
           python3 native-source/android/push-common/configure.py "$ROLE" "$PROJECT" "$PACKAGE"
           mkdir -p "$PROJECT/app/src/test/java/ru/klio/push"

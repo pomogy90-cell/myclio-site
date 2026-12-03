@@ -7,7 +7,7 @@ with tempfile.TemporaryDirectory(prefix="klio-client-sync-") as tmp:
     site=pathlib.Path(tmp)/"site"
     shutil.copytree(ROOT,site,ignore=shutil.ignore_patterns(".git","data","content.json"))
     data=site/"api/data";data.mkdir()
-    master="Тест Мастер";mid="fixture-master";service="Педикюр тест";direction="Педикюр"
+    master="Тест Мастер";mid="fixture-master";service="Педикюр тест";direction="Ногтевой сервис"
     (site/"api/content.json").write_text(json.dumps({"prices":[{"cat":direction,"rows":[[service,"3500"]]}]},ensure_ascii=False))
     (data/"manage-meta.json").write_text(json.dumps({"master_profiles":[{"id":mid,"name":master,"active":True,"configured":True,"services":[{"dir":direction,"name":service}]}],"specialists":[master],"v":1},ensure_ascii=False))
     pwd=secrets.token_urlsafe(24);ownerpw=secrets.token_urlsafe(24)

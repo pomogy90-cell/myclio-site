@@ -29,7 +29,20 @@ function klio_loy_effective($book,$cid,$campaign,$row){
     if($state!=='active')return $state;
     return ($row['expires']??'')<klio_loy_today()?'expired':'active';
 }
-function klio_loy_category($dir){
+function klio_loy_category($dir,$service=''){
+    // Published UI uses one nail-service catalog; distinguish actual service, not the selected tab.
+    if($dir==='Ногтевой сервис'){
+        $n=mb_strtolower((string)$service);
+        if(preg_match('/педикюр|стоп|пальчик/u',$n))return 'pedicure';
+        if(preg_match('/маникюр|наращивание|моделирование|укрепление/u',$n))return 'manicure';
+        return null; // Ambiguous nail services need approved terms.
+    }
+    if(in_array($dir,['Визаж','Брови, ресницы'],true))return 'brows';
+    if($dir==='Массаж и СПА'){
+        $n=mb_strtolower((string)$service);
+        if(preg_match('/спа|spa/u',$n))return 'spa';
+        return 'massage';
+    }
     return ['Парикмахерский зал'=>'hair','Парикмахерские услуги'=>'hair','Маникюр'=>'manicure','Педикюр'=>'pedicure',
         'Массаж'=>'massage','Массаж и SPA'=>'massage','Косметология'=>'cosmetology','Макияж и брови'=>'brows',
         'Солярий'=>'tan','СПА-программы'=>'spa','СПА'=>'spa'][$dir]??null;
@@ -53,7 +66,7 @@ function klio_loy_price($dir,$service){
 }
 function klio_loy_quote($book,$cid,$dir,$services,$date='',$exclude=''){
     if(!$cid||!klio_loy_enabled()||!$services)return null;
-    $category=klio_loy_category($dir);if(!$category)return null;
+    $category=klio_loy_category($dir,$services[0]);if(!$category)return null;
     $today=klio_loy_today();
     $target=klio_av_date($date)?max($today,$date):$today;
     foreach(klio_loy_wallet($cid) as $c){

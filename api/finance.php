@@ -101,6 +101,7 @@ function fin_report($s,$b,$cash,$from,$to){
  return ['ok'=>true,'summary'=>$sum,'rows'=>$period,'balances'=>$bal,'accounts'=>array_values($s['accounts']),'categories'=>array_values($s['categories']),'rules'=>array_values($rules),'trend'=>$trend,'reversed'=>$reversed,'revision'=>count($s['seen'])];
 }
 function fin_handle($action,$body,$me,$method){
+ if(str_starts_with($action,'finance_tax_')){require_once __DIR__.'/tax-register.php';tx_handle($action,$body,$me,$method);return;}
  try{
   if($action==='finance_report'&&$method==='GET'){
    $today=fin_day(time());$from=$_GET['from']??substr($today,0,7).'-01';$to=$_GET['to']??$today;

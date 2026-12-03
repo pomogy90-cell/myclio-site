@@ -42,11 +42,11 @@ function kp_logout($me) {
     });
 }
 function kp_event_masters($ev) {
-    return array_values(array_unique(array_filter([
+    return array_values(array_unique(array_filter(array_merge(is_array($ev['master_ids']??null)?$ev['master_ids']:[],[
         $ev['spec_id']??'', $ev['previous_spec_id']??'', $ev['snap']['spec_id']??'',
         $ev['after']['spec_id']??'', $ev['before']['spec_id']??'',
         $ev['snap']['master_id']??'', $ev['snap']['fields']['ID мастера']??''
-    ],function($s){return is_string($s)&&$s!=='';})));
+    ]),function($s){return is_string($s)&&$s!=='';})));
 }
 function kp_can_receive($u,$ev) {
     if(empty($u['active']))return false;
@@ -68,7 +68,7 @@ function kp_payload($ev,$u,$binding) {
     return ['title'=>$title,'body'=>$kind==='call'?'Откройте приложение, чтобы ответить.':'Откройте приложение для просмотра.',
         'kind'=>$kind,'type'=>$type,'open'=>$open,'role'=>$u['role'],'binding'=>$binding,
         'event_id'=>$obj==='comms'?'comms:'.($ev['oid']??''):'event:'.($ev['seq']??'0'),
-        'call_id'=>(string)($ev['call_id']??''),'expires'=>(string)($kind==='call'?((int)($ev['t']??time())+55):time()+86400)];
+        'call_id'=>(string)($ev['call_id']??''),'expires'=>(string)((int)($ev['t']??time())+(in_array($kind,['call','call_end'],true)?55:86400))];
 }
 function kp_targets($ev) {
     $out=[];$rows=kp_devices(false,function($s){return $s;});

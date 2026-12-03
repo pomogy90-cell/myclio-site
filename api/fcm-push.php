@@ -30,26 +30,28 @@ function fcm_access_token($c){
         ['Content-Type: application/x-www-form-urlencoded']);
     return $code===200?(json_decode($raw,true)['access_token']??null):null;
 }
+require_once __DIR__.'/push-outbox.php';
+function fcm_envelope(string $token,array $payload,int $now):array{
+    $ttl=max(0,min(in_array($payload['kind'],['call','call_end'],true)?55:86400,(int)$payload['expires']-$now));
+    return ['message'=>['token'=>$token,'data'=>$payload,'android'=>['priority'=>'HIGH','ttl'=>$ttl.'s']]];
+}
+function fcm_deliver_due(int $limit=12):array{
+    $c=fcm_config();if(!$c)return ['configured'=>false,'accepted'=>0,'retry'=>0,'failed'=>0,'expired'=>0];
+    if(!preg_match('/^[a-zA-Z0-9_-]+$/D',$c['project_id']))throw new RuntimeException('Invalid project');
+    $acc=null;$url='https://fcm.googleapis.com/v1/projects/'.$c['project_id'].'/messages:send';
+    return kp_outbox_drain(kp_outbox_db(),function($token,$payload,$now)use($c,$url,&$acc){
+        if(!$acc)$acc=fcm_access_token($c);
+        if(!$acc)return [503,''];
+        [$status,$raw]=fcm_http_post($url,json_encode(fcm_envelope($token,$payload,$now),JSON_THROW_ON_ERROR),['Authorization: Bearer '.$acc,'Content-Type: application/json']);
+        if($status===401)$acc=null;
+        return [$status,$raw];
+    },time(),$limit)+['configured'=>true];
+}
 function fcm_broadcast($ev){
     try{
-        $c=fcm_config();if(!$c)return false;
-        $targets=kp_targets($ev);if(!$targets)return true;
-        static $acc=null,$exp=0;
-        if(!$acc||$exp<time()){$acc=fcm_access_token($c);$exp=time()+3000;}
-        if(!$acc){error_log('CLIO FCM authorization failed');return false;}
-        if(!preg_match('/^[a-zA-Z0-9_-]+$/D',$c['project_id']))return false;
-        $url='https://fcm.googleapis.com/v1/projects/'.$c['project_id'].'/messages:send';
-        $ok=true;
-        foreach($targets as $token=>$payload){
-            $call=in_array($payload['kind'],['call','call_end'],true);
-            [$status,$raw]=fcm_http_post($url,json_encode(['message'=>['token'=>$token,'data'=>$payload,
-                'android'=>['priority'=>'HIGH','ttl'=>$call?'55s':'86400s']]],JSON_THROW_ON_ERROR),
-                ['Authorization: Bearer '.$acc,'Content-Type: application/json']);
-            if($status!==200){$ok=false;error_log('CLIO FCM delivery HTTP '.$status);}
-            if($status===404&&strpos($raw,'UNREGISTERED')!==false){
-                kp_devices(true,function(&$rows)use($token,$payload){if(($rows[$token]['token_hash']??'')===$payload['binding'])unset($rows[$token]);});
-            }
-        }
-        return $ok;
-    }catch(Throwable $e){error_log('CLIO FCM delivery failed');return false;}
+        if(!fcm_config())return false;
+        kp_outbox_enqueue(kp_outbox_db(),$ev,time());
+        $stats=fcm_deliver_due(8);
+        return $stats['retry']===0&&$stats['failed']===0;
+    }catch(Throwable $e){error_log('CLIO FCM dispatch unavailable');return false;}
 }

@@ -5,9 +5,16 @@ require_once __DIR__.'/access.php';
 require_once __DIR__.'/push-routing.php';
 function fcm_config(){
     if(getenv('KLIO_STAGING_PUSH_ENABLED')!=='1')return [];
-    $p=__DIR__.'/data/fcm-staging.json';
+    if(PHP_SAPI!=='cli'&&!in_array(strtolower($_SERVER['HTTP_HOST']??''),['ca904736.tw1.ru','test.ca904736.tw1.ru'],true))return [];
+    $expected=getenv('KLIO_STAGING_FIREBASE_PROJECT_ID')?:'';
+    if(!preg_match('/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/D',$expected))return [];
+    $root=realpath(dirname(__DIR__));$path=getenv('KLIO_STAGING_FCM_FILE')?:'';
+    $p=$path?realpath($path):false;
+    if(!$root||!$p||!is_file($p)||$p===$root||str_starts_with($p,$root.DIRECTORY_SEPARATOR))return [];
+    $perms=fileperms($p);if($perms===false||($perms&0077)!==0)return [];
     try{$c=kp_read($p);}catch(Throwable $e){return [];}
-    return !empty($c['project_id'])&&!empty($c['client_email'])&&!empty($c['private_key'])?$c:[];
+    if(($c['type']??'')!=='service_account'||($c['project_id']??'')!==$expected||!is_string($c['client_email']??null)||!str_ends_with($c['client_email'],'@'.$expected.'.iam.gserviceaccount.com')||!is_string($c['private_key']??null)||!function_exists('openssl_pkey_get_private'))return [];
+    return @openssl_pkey_get_private($c['private_key'])?$c:[];
 }
 function fcm_ready(){return (bool)fcm_config();}
 function fcm_http_post($url,$body,$headers){

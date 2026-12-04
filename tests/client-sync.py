@@ -224,7 +224,7 @@ with tempfile.TemporaryDirectory(prefix="klio-client-sync-") as tmp:
                 assert renamed in report["summary"]["by_master"] and master not in report["summary"]["by_master"]
                 assert report["summary"]["crm_income"]==280000
                 assert mg("client_profile",query="&kind=booking&id="+booking["id"])["profile"]["visits"][0]["master"]==renamed
-                w.goto(origin+"/#page-zapis");w.locator("#zapisService").select_option("Педикюр")
+                w.goto(origin+"/#page-zapis");w.reload();w.locator("#zapisService").select_option("Педикюр")
                 w.locator("#zapisForm .kl-service-trigger").click();w.locator("#zapisDetail-panel .kl-service-option").filter(has_text=service).click()
                 expect(w.locator("#zapisMaster option[value='"+mid+"']")).to_have_text(renamed,timeout=15000)
                 a.locator('.nav [data-go="s-book"]').click();a.locator('#bChips [data-n="Педикюр"]').click()

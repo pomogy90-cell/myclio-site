@@ -185,9 +185,17 @@ with tempfile.TemporaryDirectory(prefix="klio-client-sync-") as tmp:
                 e.locator("#mngName").fill("employee-fixture");e.locator("#mngCode").fill(epw);e.locator("#mngGo").click()
                 expect(e.get_by_text(master,exact=True).first).to_be_visible(timeout=15000)
                 emp_token=request(staff,"/api/manage.php",{"action":"login","login":"employee-fixture","password":epw,"audience":"employee"})["token"]
-                oc=ctx();o=oc.new_page();o.goto(origin+"/app/manage.html?open=specialists")
+                # Simulate an APK shell with a stale/missing booking-catalog asset
+                # and an older WebView without structuredClone. The management
+                # editor must still render and save the exact same assignments.
+                oc=ctx()
+                oc.route("**/booking-catalog.js*",lambda route:route.fulfill(status=200,content_type="application/javascript",body="window.KlioBooking={refresh:function(){return Promise.resolve(true);}};"))
+                oc.add_init_script("window.structuredClone=undefined")
+                o=oc.new_page();o.goto(origin+"/app/manage.html?open=specialists")
                 o.locator("#mngName").fill("owner-fixture");o.locator("#mngCode").fill(ownerpw);o.locator("#mngGo").click()
                 expect(o.locator("#spRows .staff-save").first).to_be_visible(timeout=15000)
+                assert o.evaluate("typeof KlioBooking.groups")=="undefined"
+                print("PASS stale Android booking asset and older WebView: specialist screen and professional editor render",flush=True)
                 # New card: choose a service, fill a profile, save via the card button.
                 o.locator("#spAdd").click()
                 new=o.locator("#spRows > section").last

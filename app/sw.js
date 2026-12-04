@@ -1,7 +1,7 @@
 /* КЛИО · Service Worker · v4 (27.11.2026)
    API и HTML — всегда из сети; изображения — сначала сеть (фото из админки
    обновляются сразу), офлайн — кэш; прочая статика — cache-first. */
-var CACHE = 'klio-client-sync-v18-masterflow2';
+var CACHE = 'klio-client-sync-v18-masterflow3';
 var STATIC = [
   './', 'index.html', 'manifest.webmanifest',
   'icon-192.png', 'icon-512.png', 'apple-touch-icon.png',

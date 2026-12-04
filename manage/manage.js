@@ -462,7 +462,15 @@ function renderShell(){
   else if (S.view === 'hist') renderHist();
   else if (S.view === 'finance' && S.role==='owner') window.KlioFinance.mount(document.getElementById('mngBody'),api,toast);
   else if (S.view === 'notif') renderNotif();
-  else renderSpecs();
+  else {
+    try { renderSpecs(); }
+    catch (e) {
+      console.error('CLIO specialist editor',e);
+      var body=document.getElementById('mngBody');
+      body.innerHTML='<div class="mng-empty">Не удалось открыть раздел специалистов. Данные не изменены.<br><button type="button" class="mng-btn gold" id="spRetry">Повторить</button></div>';
+      document.getElementById('spRetry').onclick=renderShell;
+    }
+  }
   updateBadges();
   if (S.view === 'cal' && !S.unfShown) { S.unfShown = true; showUnfinished(); }
 }
@@ -2453,11 +2461,37 @@ function renderNotif(){
 }
 
 /* ================= СПЕЦИАЛИСТЫ ================= */
+/* The Android shell may retain a previous booking-catalog.js asset.
+   The editor must not depend on any exported client booking helper. */
+function specialistGroups(dirs){
+  var groups=new Map();
+  dirs.forEach(function(d){
+    if(d.cat===SOL_DIR)return;
+    (d.rows||[]).forEach(function(name){
+      var cat=d.cat;
+      if(String(cat||'').trim().toLowerCase()==='ногтевой сервис'){
+        var n=String(name||'').trim().toLowerCase();
+        cat=/педикюр|стоп|пальчик/.test(n)?'Педикюр':/маникюр|наращивание|моделирование|укрепление/.test(n)?'Маникюр':'Дополнительные услуги ногтевого сервиса';
+      }
+      if(!groups.has(cat))groups.set(cat,[]);
+      groups.get(cat).push({dir:d.cat,name:name,price:d.price[name]});
+    });
+  });
+  return Array.from(groups,function(pair){return {cat:pair[0],services:pair[1]};});
+}
 function renderSpecs(){
   var body=document.getElementById('mngBody');
+  if(typeof KlioPhoto==='undefined'||typeof KlioPhoto.editor!=='function'){
+    body.innerHTML='<div class="mng-empty">Загружаем карточки специалистов…</div>';
+    var script=document.createElement('script');
+    script.src='/app/photo.js?v=masterflow3';
+    script.onload=function(){if(S.view==='spec')renderShell();};
+    script.onerror=function(){if(S.view==='spec'){body.textContent='Не удалось загрузить карточки. Проверьте соединение и откройте раздел снова.';}};
+    document.head.appendChild(script);return;
+  }
   KlioPhoto.roster(masterProfiles());
   var draft=masterProfiles().map(function(p){return {id:p.id||'',legacy:p.configured===false,name:p.name,active:p.active!==false,services:(p.services||[]).map(function(s){return {dir:s.dir,name:s.name};})};});
-  var dirs=KlioBooking.groups(S.dirs.filter(d=>d.cat!==SOL_DIR).flatMap(d=>d.rows.map(name=>({dir:d.cat,name,price:d.price[name]}))));
+  var dirs=specialistGroups(S.dirs);
   var version=S.meta.v||0;
   body.innerHTML='<div style="max-width:680px"><p style="color:var(--mut);font-size:13px">Сначала выберите категории и услуги из действующего прайса, затем заполните карточку и нажмите «Сохранить карточку». Активный мастер появится у клиентов автоматически. Отключение не удаляет историю.</p><div id="spRows"></div><button class="mng-btn sm" id="spAdd">+ Добавить специалиста</button><div style="margin-top:18px"><button class="mng-btn gold" id="spSave">Сохранить список</button></div></div>';
   var host=document.getElementById('spRows');
@@ -2467,7 +2501,11 @@ function renderSpecs(){
     draft.forEach(function(p,i){
       var card=document.createElement('section'); card.style.cssText='border:1px solid #e4d9c8;border-radius:12px;padding:12px;margin:0 0 12px;';
       card.innerHTML='<label class="mng-lbl">Имя специалиста</label><input class="mng-inp sp-name" maxlength="40" value="'+esc(p.name)+'" placeholder="Имя специалиста"><label style="display:block;margin:10px 0"><input type="checkbox" class="sp-active" '+(p.active?'checked':'')+'> Принимает клиентов</label><h3 style="margin-top:16px">Категории и услуги</h3><p class="sp-assignment-note" style="font-size:13px;color:var(--mut)"></p><div class="sp-cats"></div>'+(!p.id&&!S.meta.specialists.includes(p.name)?'<button class="mng-btn sm sp-remove">Убрать новую карточку</button>':'');
-      KlioPhoto.editor(card,p,S.token,()=>document.getElementById('spSave')?.click());
+      Promise.resolve(KlioPhoto.editor(card,p,S.token,function(){var save=document.getElementById('spSave');if(save)save.click();})).catch(function(e){
+        console.error('CLIO card editor',e);
+        var box=card.querySelector('.staff-editor')||card;
+        var msg=document.createElement('p');msg.textContent='Не удалось загрузить профессиональную карточку. Откройте раздел снова.';box.appendChild(msg);
+      });
       card.querySelector('.sp-name').oninput=function(){p.name=this.value;};
       card.querySelector('.sp-active').onchange=function(){p.active=this.checked;};
       var remove=card.querySelector('.sp-remove'); if(remove)remove.onclick=function(){draft.splice(i,1);render();};

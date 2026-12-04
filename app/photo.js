@@ -60,7 +60,7 @@ const KlioPhoto=(()=>{
     const box=document.createElement('div');box.className='staff-editor';host.querySelector('.sp-cats').after(box);
     let data=p._card;
     try{if(!data)data=p.id?await access(p.id,null,token):fresh('');}catch{box.textContent='Не удалось загрузить карточку. ';const retry=document.createElement('button');retry.textContent='Повторить';box.append(retry);retry.onclick=()=>{box.remove();editor(host,p,token,saveAll);};return;}
-    data=structuredClone(data);p._card=data;
+    data=typeof structuredClone==='function'?structuredClone(data):JSON.parse(JSON.stringify(data));p._card=data;
     box.innerHTML='<h3>Карточка специалиста</h3><section><h4>Портрет</h4><div class="staff-avatar"></div><label>Загрузить фото мастера<input type="file" accept="image/*"></label></section><section><h4>Профессиональный профиль</h4></section><section><h4>Фотографии работ</h4></section><section><h4>Дипломы и сертификаты</h4></section><button type="button" class="mng-btn gold staff-save">Сохранить карточку</button><output aria-live="polite"></output>';
     const sections=box.querySelectorAll('section'),output=box.querySelector('output'),save=box.querySelector('.staff-save');let busy=0;
     function status(msg){output.textContent=msg;}box.addEventListener('input',()=>p.cardDirty=true);box.addEventListener('change',()=>p.cardDirty=true);

@@ -1,0 +1,38 @@
+name: CLIO V18 specialist identity regression
+on:
+  push:
+    branches: [fix/v18-master-identity-sync]
+permissions:
+  contents: read
+jobs:
+  specialist-sync:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: PHP runtime
+        run: |
+          if ! php -r 'exit(extension_loaded("pdo_sqlite") && extension_loaded("mbstring") && extension_loaded("dom") ? 0 : 1);'; then
+            sudo apt-get update
+            sudo apt-get install -y php-cli php-sqlite3 php-mbstring php-xml
+          fi
+      - name: Validate syntax and no hosting state
+        run: |
+          test -z "$(git ls-files api/data api/content.json api/rating.json)"
+          find api admin -name '*.php' -print0 | xargs -0 -n 1 php -l
+          node --check manage/manage.js
+          node --check employee/employee.js
+          node --check app/photo.js
+      - name: Install browser runner
+        run: |
+          python3 -m pip install playwright==1.51.0
+          python3 -m playwright install --with-deps chromium
+      - name: Create and rename specialists in live browser and verify all projections
+        env:
+          KLIO_MASTER_RENAME: "1"
+        run: python3 tests/client-sync.py
+      - name: Cross-channel API regression
+        run: python3 tests/cross-channel.py
+      - name: Owner and administrator browser regression
+        run: python3 tests/owner-sync.py
+      - name: Finance and tax regression
+        run: python3 tests/tax-reporting.py

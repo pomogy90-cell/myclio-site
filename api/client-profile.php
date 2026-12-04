@@ -2,6 +2,7 @@
 /* Management-only, read-only customer projection. Never match by phone/name. */
 if(!defined('KLIO_ACCESS')){http_response_code(403);exit;}
 require_once __DIR__.'/lead-status.php';
+require_once __DIR__.'/master-catalog.php';
 require_once __DIR__.'/loyalty.php';
 function klio_cp_id($v){return is_string($v)&&preg_match('/^[a-f0-9]{32}$/D',$v)?$v:null;}
 function klio_cp_ref($kind,$id){

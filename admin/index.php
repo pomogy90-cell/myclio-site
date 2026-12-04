@@ -176,7 +176,7 @@ function load_leads($map=null){
     global $F_LEADS,$DATA_DIR;
     $latest=klio_lead_latest($F_LEADS);$map=$map??klio_lead_statuses($DATA_DIR);
     $latest=array_filter($latest,function($x)use($map){return ($map[$x['id']]['s']??'')!=='deleted';});
-    return array_values(array_reverse($latest,true));
+    return array_values(array_map('klio_lead_master_view',array_reverse($latest,true)));
 }
 function lead_status($id,$map){return $map[$id]['s']??'new';}
 function panel_lead_change($id,$status){

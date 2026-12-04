@@ -7,7 +7,7 @@ with tempfile.TemporaryDirectory(prefix="klio-client-sync-") as tmp:
     site=pathlib.Path(tmp)/"site"
     shutil.copytree(ROOT,site,ignore=shutil.ignore_patterns(".git","data","content.json"))
     data=site/"api/data";data.mkdir()
-    master="Тест Мастер";mid="fixture-master";service="Педикюр тест";direction="Ногтевой сервис"
+    master="Тест Мастер";mid=("a"*32 if os.environ.get("KLIO_MASTER_RENAME")=="1" else "fixture-master");service="Педикюр тест";direction="Ногтевой сервис"
     (site/"api/content.json").write_text(json.dumps({"prices":[{"cat":direction,"rows":[[service,"3500"]]}]},ensure_ascii=False))
     (data/"manage-meta.json").write_text(json.dumps({"master_profiles":[{"id":mid,"name":master,"active":True,"configured":True,"services":[{"dir":direction,"name":service}]}],"specialists":[master],"v":1},ensure_ascii=False))
     pwd=secrets.token_urlsafe(24);ownerpw=secrets.token_urlsafe(24)
@@ -168,6 +168,72 @@ with tempfile.TemporaryDirectory(prefix="klio-client-sync-") as tmp:
             if os.environ.get("KLIO_ACCEPTANCE_SCREENSHOTS"):
                 dest=pathlib.Path(os.environ["KLIO_ACCEPTANCE_SCREENSHOTS"]);dest.mkdir(parents=True,exist_ok=True)
                 a.screenshot(path=str(dest/"05-client-wallet.png"),full_page=True,animations="disabled")
+
+            if os.environ.get("KLIO_MASTER_RENAME")=="1":
+                # Real owner editor, not an API-only rename: the card save must also
+                # persist the name and services. Customer/employee remain independent.
+                def mg(action,body=None,query=""):
+                    if body is not None:return request(staff,"/api/manage.php",{"action":action}|body,headers={"X-Token":token})
+                    r=staff.request.get(origin+"/api/manage.php?action="+action+query,headers={"X-Token":token})
+                    assert r.ok,(action,r.status,r.text()[:200])
+                    return r.json()
+                epw=secrets.token_urlsafe(24)
+                user=mg("access_create",{"login":"employee-fixture","password":epw,"name":master,"role":"employee","master_id":mid})["user"]
+                employee=ctx();e=employee.new_page();e.goto(origin+"/employee/index.html")
+                e.locator("#mngName").fill("employee-fixture");e.locator("#mngCode").fill(epw);e.locator("#mngGo").click()
+                expect(e.get_by_text(master,exact=True).first).to_be_visible(timeout=15000)
+                emp_token=request(staff,"/api/manage.php",{"action":"login","login":"employee-fixture","password":epw,"audience":"employee"})["token"]
+                oc=ctx();o=oc.new_page();o.goto(origin+"/app/manage.html?open=specialists")
+                o.locator("#mngName").fill("owner-fixture");o.locator("#mngCode").fill(ownerpw);o.locator("#mngGo").click()
+                expect(o.locator("#spRows .staff-save").first).to_be_visible(timeout=15000)
+                # New card: choose a service, fill a profile, save via the card button.
+                o.locator("#spAdd").click()
+                new=o.locator("#spRows > section").last
+                new.locator(".sp-name").fill("Новый специалист")
+                new.locator("details summary").first.click()
+                new.locator(".sp-services input").first.check()
+                new.locator("[name=specialty]").fill("Педикюр")
+                new.locator(".staff-save").click()
+                expect(o.locator(".mng-toast").filter(has_text="Имя, услуги и карточки сохранены")).to_be_visible(timeout=15000)
+                m=mg("meta")["meta"]
+                created=next(p for p in m["master_profiles"] if p["name"]=="Новый специалист")
+                assert created["id"]!=mid and created["services"][0]["name"]==service
+                r=staff.request.get(origin+"/api/master-card.php?id="+created["id"]);assert r.ok and r.json()["specialty"]=="Педикюр"
+                print("PASS owner card save creates specialist and persists profile and services",flush=True)
+                # Rename an existing master, preserving bookings, history, and account IDs.
+                o.reload();expect(o.locator("#spRows .staff-save").first).to_be_visible(timeout=15000)
+                original=next(p for p in mg("meta")["meta"]["master_profiles"] if p["id"]==mid)
+                before={n:(data/n).read_bytes() for n in ("bookings.json","leads.jsonl","manage-history.jsonl")}
+                renamed="Тест Мастер новое имя"
+                row=o.locator("#spRows > section").first
+                row.locator(".sp-name").fill(renamed);row.locator(".staff-save").click()
+                expect(o.locator(".mng-toast").filter(has_text="Имя, услуги и карточки сохранены")).to_be_visible(timeout=15000)
+                m=mg("meta")["meta"];current=next(p for p in m["master_profiles"] if p["id"]==mid)
+                assert current["name"]==renamed and current["services"]==original["services"] and master in current["aliases"]
+                assert all((data/n).read_bytes()==v for n,v in before.items())
+                assert next(x for x in mg("state")["items"] if x["id"]==booking["id"])["spec"]==renamed
+                assert next(x for x in mg("access_list")["users"] if x["id"]==user["id"])["name"]==renamed
+                emp=staff.request.get(origin+"/api/manage.php?action=state",headers={"X-Token":emp_token}).json()
+                assert emp["name"]==renamed and emp["items"][0]["spec"]==renamed
+                expect(e.get_by_text(renamed,exact=True).first).to_be_visible(timeout=15000)
+                contacts=staff.request.get(origin+"/api/comms.php",headers={"X-Token":token}).json()["contacts"]
+                assert next(x for x in contacts if x["id"]==user["id"])["name"]==renamed
+                assert account(web,"me")["visits"][0]["master"]==renamed
+                assert account(app,"me")["visits"][0]["master"]==renamed
+                report=mg("finance_report",query="&from="+(datetime.date.today()-datetime.timedelta(days=1)).isoformat()+"&to="+day)
+                assert renamed in report["summary"]["by_master"] and master not in report["summary"]["by_master"]
+                assert report["summary"]["crm_income"]==280000
+                assert mg("client_profile",query="&kind=booking&id="+booking["id"])["profile"]["visits"][0]["master"]==renamed
+                w.goto(origin+"/#page-zapis");w.locator("#zapisService").select_option("Педикюр")
+                w.locator("#zapisForm .kl-service-trigger").click();w.locator("#zapisDetail-panel .kl-service-option").filter(has_text=service).click()
+                expect(w.locator("#zapisMaster option[value='"+mid+"']")).to_have_text(renamed,timeout=15000)
+                a.locator('.nav [data-go="s-book"]').click();a.locator('#bChips [data-n="Педикюр"]').click()
+                expect(a.locator("#bMasters [data-id='"+mid+"']")).to_contain_text(renamed,timeout=15000)
+                # Old name cannot be transferred to a different employee with historical rows.
+                bad=m["master_profiles"]+[{"id":"","name":master,"active":True,"services":current["services"]}]
+                request(staff,"/api/manage.php",{"action":"save_meta","meta_v":m["v"],"master_profiles":bad},409,{"X-Token":token})
+                print("PASS stable ID rename: live employee, CRM, customer site/app, contacts and finance; original history and payments unchanged",flush=True)
+                o.close();e.close()
             # Fail closed when CRM is temporarily corrupted without losing account.
             p=data/"bookings.json";old=p.read_bytes();p.write_text("{invalid")
             assert account(web,"me")["history_status"]=="unavailable"

@@ -52,14 +52,14 @@ const KlioPhoto=(()=>{
     for(const [k,label] of [['profile','Профиль'],['works','Работы'],['docs','Дипломы']]){const b=document.createElement('button');b.textContent=label;b.dataset.k=k;b.onclick=()=>show(k);d.querySelector('nav').append(b);}
     show('profile');d.querySelector('.x').onclick=()=>d.close();d.onclose=()=>d.remove();document.body.append(d);d.showModal();
   }
-  document.addEventListener('click',async e=>{const b=e.target.closest('[data-master-profile]');if(!b)return;try{view(b.dataset.staffName,b.dataset.masterProfile,await access(b.dataset.masterProfile));}catch{b.textContent='Не удалось открыть. Повторить';}});
+  document.addEventListener('click',async e=>{const b=e.target.closest('[data-master-profile]');if(!b)return;try{const data=await access(b.dataset.masterProfile);view(data.name||b.dataset.staffName,b.dataset.masterProfile,data);}catch{b.textContent='Не удалось открыть. Повторить';}});
   async function compress(file,longSide){
     const url=URL.createObjectURL(file);try{const im=new Image();im.src=url;await im.decode();const scale=Math.min(1,longSide/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(im.width*scale));c.height=Math.max(1,Math.round(im.height*scale));const ctx=c.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(im,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.83);}finally{URL.revokeObjectURL(url);}
   }
   async function editor(host,p,token,saveAll){
     const box=document.createElement('div');box.className='staff-editor';host.querySelector('.sp-cats').before(box);
     let data=p._card;
-    try{if(!data)data=p.id?await access(p.id,null,token):fresh('');}catch{box.textContent='Не удалось загрузить карточку. ';const retry=document.createElement('button');retry.textContent='Повторить';box.append(retry);retry.onclick=()=>{box.remove();editor(host,p,token);};return;}
+    try{if(!data)data=p.id?await access(p.id,null,token):fresh('');}catch{box.textContent='Не удалось загрузить карточку. ';const retry=document.createElement('button');retry.textContent='Повторить';box.append(retry);retry.onclick=()=>{box.remove();editor(host,p,token,saveAll);};return;}
     data=structuredClone(data);p._card=data;
     box.innerHTML='<h3>Карточка специалиста</h3><section><h4>Портрет</h4><div class="staff-avatar"></div><label>Загрузить фото мастера<input type="file" accept="image/*"></label></section><section><h4>Профессиональный профиль</h4></section><section><h4>Фотографии работ</h4></section><section><h4>Дипломы и сертификаты</h4></section><button type="button" class="mng-btn gold staff-save">Сохранить карточку</button><output aria-live="polite"></output>';
     const sections=box.querySelectorAll('section'),output=box.querySelector('output'),save=box.querySelector('.staff-save');let busy=0;

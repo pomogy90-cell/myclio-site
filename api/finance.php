@@ -2,6 +2,7 @@
 /* Authenticated management accounting. All money is integer kopecks.
    Existing cash and booking data are read only by this module. */
 if (!defined('KLIO_FINANCE_AUTH')) { http_response_code(403); exit; }
+require_once __DIR__.'/master-catalog.php';
 function fin_date($s){return is_string($s)&&preg_match('/^\d{4}-\d{2}-\d{2}$/D',$s)&&checkdate((int)substr($s,5,2),(int)substr($s,8,2),(int)substr($s,0,4));}
 function fin_day($t){return (new DateTimeImmutable('@'.(int)$t))->setTimezone(new DateTimeZone('Europe/Moscow'))->format('Y-m-d');}
 function fin_money($v){if(!is_scalar($v)||!preg_match('/^\d{1,9}(?:\.\d{1,2})?$/D',(string)$v))throw new InvalidArgumentException('Некорректная сумма.');$a=explode('.',(string)$v);return (int)$a[0]*100+(int)str_pad($a[1]??'',2,'0');}

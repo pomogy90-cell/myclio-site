@@ -234,6 +234,7 @@ with tempfile.TemporaryDirectory(prefix="klio-client-sync-") as tmp:
                 request(staff,"/api/manage.php",{"action":"save_meta","meta_v":m["v"],"master_profiles":bad},409,{"X-Token":token})
                 print("PASS stable ID rename: live employee, CRM, customer site/app, contacts and finance; original history and payments unchanged",flush=True)
                 o.close();e.close()
+                a.locator('.nav [data-go="s-more"]').click();a.locator('#s-more [data-go="s-account"]').click()
             # Fail closed when CRM is temporarily corrupted without losing account.
             p=data/"bookings.json";old=p.read_bytes();p.write_text("{invalid")
             assert account(web,"me")["history_status"]=="unavailable"

@@ -210,6 +210,8 @@ with tempfile.TemporaryDirectory(prefix="klio-client-sync-") as tmp:
                 assert created["id"]!=mid and created["services"][0]["name"]==service
                 r=staff.request.get(origin+"/api/master-card.php?id="+created["id"]);assert r.ok and r.json()["specialty"]=="Педикюр"
                 new_mid=created["id"]
+                expect(o.locator("#spRows > section").filter(has=o.locator(".sp-name[value='Новый специалист']")).locator(".sp-publication")).to_contain_text("Виден клиентам: 1 услуг",timeout=15000)
+                print("PASS editor publication status verified against actual client API after saving",flush=True)
                 w.goto(origin+"/#page-zapis");w.reload();w.locator("#zapisService").select_option("Педикюр")
                 w.locator("#zapisForm .kl-service-trigger").click();w.locator("#zapisDetail-panel .kl-service-option").filter(has_text=service).click()
                 expect(w.locator("#zapisMaster option[value='"+new_mid+"']")).to_have_text("Новый специалист",timeout=15000)

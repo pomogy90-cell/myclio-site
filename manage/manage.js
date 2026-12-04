@@ -2494,14 +2494,31 @@ function renderSpecs(){
   var dirs=specialistGroups(S.dirs);
   var version=S.meta.v||0;
   body.innerHTML='<div style="max-width:680px"><p style="color:var(--mut);font-size:13px">Сначала выберите категории и услуги из действующего прайса, затем заполните карточку и нажмите «Сохранить карточку». Активный мастер появится у клиентов автоматически. Отключение не удаляет историю.</p><div id="spRows"></div><button class="mng-btn sm" id="spAdd">+ Добавить специалиста</button><div style="margin-top:18px"><button class="mng-btn gold" id="spSave">Сохранить список</button></div></div>';
-  var host=document.getElementById('spRows');
+  var host=document.getElementById('spRows'),publishTarget=null,publicState=null;
+  function showPublication(){
+    Array.from(host.children).forEach(function(card,i){
+      const row=draft[i],label=card.querySelector('.sp-publication');
+      if(!label)return;
+      if(!row.id){label.textContent='Черновик — ещё не опубликован';return;}
+      if(!publicState){label.textContent='Проверяем публикацию на сайте и в приложении…';return;}
+      const current=publicState.masters.find(m=>m.id===row.id);
+      if(current){label.style.color='#386840';label.textContent='Виден клиентам: '+current.services.length+' услуг';}
+      else {label.style.color='#932b39';label.textContent='Не виден клиентам: '+(!row.active?'приём отключён':!row.services.length?'услуги не назначены':'назначения не опубликованы');}
+    });
+  }
+  async function readPublication(){
+    const r=await fetch('/api/masters.php',{cache:'no-store'});
+    const j=await r.json();
+    if(!r.ok||!j.ok||!Array.isArray(j.masters))throw Error('Не удалось подтвердить публикацию в клиентском справочнике');
+    return j;
+  }
   function has(p,d,n){return p.services.some(function(s){return s.dir===d&&s.name===n;});}
   function render(){
     host.innerHTML='';
     draft.forEach(function(p,i){
       var card=document.createElement('section'); card.style.cssText='border:1px solid #e4d9c8;border-radius:12px;padding:12px;margin:0 0 12px;';
-      card.innerHTML='<label class="mng-lbl">Имя специалиста</label><input class="mng-inp sp-name" maxlength="40" value="'+esc(p.name)+'" placeholder="Имя специалиста"><label style="display:block;margin:10px 0"><input type="checkbox" class="sp-active" '+(p.active?'checked':'')+'> Принимает клиентов</label><h3 style="margin-top:16px">Категории и услуги</h3><p class="sp-assignment-note" style="font-size:13px;color:var(--mut)"></p><div class="sp-cats"></div>'+(!p.id&&!S.meta.specialists.includes(p.name)?'<button class="mng-btn sm sp-remove">Убрать новую карточку</button>':'');
-      Promise.resolve(KlioPhoto.editor(card,p,S.token,function(){var save=document.getElementById('spSave');if(save)save.click();})).catch(function(e){
+      card.innerHTML='<label class="mng-lbl">Имя специалиста</label><input class="mng-inp sp-name" maxlength="40" value="'+esc(p.name)+'" placeholder="Имя специалиста"><label style="display:block;margin:10px 0"><input type="checkbox" class="sp-active" '+(p.active?'checked':'')+'> Принимает клиентов</label><p class="sp-publication" style="font-size:14px;font-weight:600" aria-live="polite"></p><h3 style="margin-top:16px">Категории и услуги</h3><p class="sp-assignment-note" style="font-size:13px;color:var(--mut)"></p><div class="sp-cats"></div>'+(!p.id&&!S.meta.specialists.includes(p.name)?'<button class="mng-btn sm sp-remove">Убрать новую карточку</button>':'');
+      Promise.resolve(KlioPhoto.editor(card,p,S.token,function(){var save=document.getElementById('spSave');if(save&&!save.disabled){publishTarget=p;save.click();}})).catch(function(e){
         console.error('CLIO card editor',e);
         var box=card.querySelector('.staff-editor')||card;
         var msg=document.createElement('p');msg.textContent='Не удалось загрузить профессиональную карточку. Откройте раздел снова.';box.appendChild(msg);
@@ -2526,20 +2543,30 @@ function renderSpecs(){
         all.onchange=function(){var on=all.checked;p.services=p.services.filter(x=>!d.services.some(s=>s.dir===x.dir&&s.name===x.name));if(on)d.services.forEach(s=>p.services.push({dir:s.dir,name:s.name}));card.dispatchEvent(new Event('klio-assignment-change'));assignmentNote();};update();card.querySelector('.sp-cats').appendChild(detail);
       });assignmentNote();host.appendChild(card);
     });
+    showPublication();
   }
   render();
+  readPublication().then(function(j){publicState=j;showPublication();}).catch(function(){host.querySelectorAll('.sp-publication').forEach(function(el){el.textContent='Не удалось проверить публикацию';});});
   document.getElementById('spAdd').onclick=function(){draft.push({id:'',name:'',active:true,services:[]});render();host.lastElementChild.querySelector('.sp-name').focus();};
   document.getElementById('spSave').onclick=function(){
     if(this.disabled)return;
+    var target=publishTarget;publishTarget=null;
     if(host.querySelector('[data-upload-busy="1"]')){toast('Дождитесь обработки фотографии');return;}
     for(const input of host.querySelectorAll('.staff-editor [name=since]'))if(!input.reportValidity())return;
-    if(draft.some(p=>!p.name.trim()||(p.active&&!p.legacy&&!p.services.length))){const i=draft.findIndex(p=>!p.name.trim()||(p.active&&!p.legacy&&!p.services.length));const row=host.children[i];row.querySelector('.sp-assignment-note').style.color='#932b39';row.querySelector('.sp-assignment-note').textContent='Не сохранено: укажите имя и назначьте услуги или отключите приём.';row.scrollIntoView({block:'center',behavior:'smooth'});toast('Укажите имя и услуги каждого активного специалиста');return;}
+    if(draft.some(p=>!p.name.trim()||(p.active&&(!p.legacy||p===target)&&!p.services.length))){const i=draft.findIndex(p=>!p.name.trim()||(p.active&&(!p.legacy||p===target)&&!p.services.length));const row=host.children[i];row.querySelector('.sp-assignment-note').style.color='#932b39';row.querySelector('.sp-assignment-note').textContent='Не сохранено: укажите имя и назначьте услуги или отключите приём.';row.scrollIntoView({block:'center',behavior:'smooth'});toast('Укажите имя и услуги каждого активного специалиста');return;}
     var btn=this;btn.disabled=true;
     api(null,{action:'save_meta',meta_v:version,master_profiles:draft.map(({id,name,active,services})=>({id,name,active,services}))}).then(async function(j){
       setMasterMeta(j.meta);version=S.meta.v;
       for(const row of draft){if(!row.id){row.id=masterProfiles().find(p=>p.name===row.name.trim()).id;row.newCard=true;}
         if((row.newCard||row.cardDirty)&&row._card){const saved=await KlioPhoto.access(row.id,row._card,S.token);row._card.version=saved.version;row.newCard=false;row.cardDirty=false;}}
-      toast('Имя, услуги и карточки сохранены');renderSpecs();}).catch(function(e){btn.disabled=false;toast(e.msg||e.message||'Не сохранилось');});
+      publicState=await readPublication();showPublication();
+      for(const row of draft){
+        const published=publicState.masters.find(m=>m.id===row.id);
+        if(!row.active){if(published)throw Error('Приём отключён, но мастер ещё виден клиентам: '+row.name);continue;}
+        if(!row.services.length)continue;
+        if(!published||published.name!==row.name.trim()||row.services.length!==published.services.length||!row.services.every(s=>published.services.some(x=>x.dir===s.dir&&x.name===s.name)))throw Error('Карточка сохранена, но публикация назначений не подтверждена: '+row.name);
+      }
+      toast('Имя, услуги и карточки сохранены. Видно клиентам: '+publicState.masters.length);renderSpecs();}).catch(function(e){btn.disabled=false;toast(e.msg||e.message||'Не сохранилось');});
   };
 }
 

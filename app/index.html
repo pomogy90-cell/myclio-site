@@ -420,7 +420,7 @@ function selService(boxSel,mSel,name,preserve=false){
  const m=$(mSel),cur=m.querySelector('.mchip.on'), detail=detailFor(mSel);
  const id=preserve&&cur?cur.dataset.id:'';
  KlioBooking.selectRows(detail,name,'',preserve?detail.value:'');
- const html=mastersHTML(name,id,KlioBooking.row(detail));if(m.dataset.catalogRender!==html){m.innerHTML=html;m.dataset.catalogRender=html;}
+ const html=mastersHTML(name,id,KlioBooking.row(detail));const sig=KlioBooking.revision()+'|'+html;if(m.dataset.catalogRender!==sig){m.innerHTML=html;m.dataset.catalogRender=sig;}
  if(!m.querySelector('.mchip.on'))m.querySelector('.mchip').classList.add('on');
 }
 [['#bChips','#bMasters'],['#shChips','#shMasters']].forEach(([c,m])=>{

@@ -8,7 +8,9 @@ with tempfile.TemporaryDirectory(prefix="klio-client-sync-") as tmp:
     shutil.copytree(ROOT,site,ignore=shutil.ignore_patterns(".git","data","content.json"))
     data=site/"api/data";data.mkdir()
     master="Тест Мастер";mid=("a"*32 if os.environ.get("KLIO_MASTER_RENAME")=="1" else "fixture-master");service="Педикюр тест";direction="Ногтевой сервис"
-    (site/"api/content.json").write_text(json.dumps({"prices":[{"cat":direction,"rows":[[service,"3500"]]}]},ensure_ascii=False))
+    prices=[{"cat":direction,"rows":[[service,"3500"]]}]
+    if os.environ.get("KLIO_MASTER_RENAME")=="1":prices += [{"cat":"Косметология","rows":[["Чистка лица тест","2000"]]},{"cat":"Визаж","rows":[["Макияж тест","3000"]]},{"cat":"Массаж и СПА","rows":[["Массаж спины тест","2500"]]},{"cat":"Ногтевой сервис","rows":[["Маникюр тест","1500"],["Снятие покрытия","300"]]}]
+    (site/"api/content.json").write_text(json.dumps({"prices":prices},ensure_ascii=False))
     (data/"manage-meta.json").write_text(json.dumps({"master_profiles":[{"id":mid,"name":master,"active":True,"configured":True,"services":[{"dir":direction,"name":service}]}],"specialists":[master],"v":1},ensure_ascii=False))
     pwd=secrets.token_urlsafe(24);ownerpw=secrets.token_urlsafe(24)
     subprocess.run(["php","-r","define('KLIO_ACCESS',true);require 'api/access.php';ka_bootstrap('owner-fixture',getenv('FIX_OWNER'),'Владелец тест');"],cwd=site,env=os.environ|{"FIX_OWNER":ownerpw},check=True)
@@ -199,21 +201,21 @@ with tempfile.TemporaryDirectory(prefix="klio-client-sync-") as tmp:
                 created=next(p for p in m["master_profiles"] if p["name"]=="Новый специалист")
                 assert created["id"]!=mid and created["services"][0]["name"]==service
                 r=staff.request.get(origin+"/api/master-card.php?id="+created["id"]);assert r.ok and r.json()["specialty"]=="Педикюр"
-                cid=created["id"]
+                new_mid=created["id"]
                 w.goto(origin+"/#page-zapis");w.reload();w.locator("#zapisService").select_option("Педикюр")
                 w.locator("#zapisForm .kl-service-trigger").click();w.locator("#zapisDetail-panel .kl-service-option").filter(has_text=service).click()
-                expect(w.locator("#zapisMaster option[value='"+cid+"']")).to_have_text("Новый специалист",timeout=15000)
-                w.locator("#zapisForm [data-master-profile='"+cid+"']").click()
+                expect(w.locator("#zapisMaster option[value='"+new_mid+"']")).to_have_text("Новый специалист",timeout=15000)
+                w.locator("#zapisForm [data-master-profile='"+new_mid+"']").click()
                 expect(w.get_by_role("dialog",name="Карточка мастера")).to_contain_text("Педикюр")
                 w.get_by_role("button",name="Закрыть",exact=True).click()
                 a.locator('.nav [data-go="s-book"]').click();a.locator('#bChips [data-n="Педикюр"]').click()
                 a.locator("#bDetail").select_option(label=service+" · 3500")
-                expect(a.locator("#bMasters [data-id='"+cid+"']")).to_contain_text("Новый специалист",timeout=15000)
-                a.locator("#bMasters [data-master-profile='"+cid+"']").click()
+                expect(a.locator("#bMasters [data-id='"+new_mid+"']")).to_contain_text("Новый специалист",timeout=15000)
+                a.locator("#bMasters [data-master-profile='"+new_mid+"']").click()
                 expect(a.get_by_role("dialog",name="Карточка мастера")).to_contain_text("Педикюр")
                 a.get_by_role("button",name="Закрыть",exact=True).click()
                 a.locator('#bChips [data-n="Маникюр"]').click()
-                expect(a.locator("#bMasters [data-id='"+cid+"']")).to_have_count(0)
+                expect(a.locator("#bMasters [data-id='"+new_mid+"']")).to_have_count(0)
                 print("PASS owner category assignment automatically publishes new master and profile to independent website and app; unrelated category excludes master",flush=True)
                 # Rename an existing master, preserving bookings, history, and account IDs.
                 o.reload();expect(o.locator("#spRows .staff-save").first).to_be_visible(timeout=15000)
@@ -248,7 +250,43 @@ with tempfile.TemporaryDirectory(prefix="klio-client-sync-") as tmp:
                 bad=m["master_profiles"]+[{"id":"","name":master,"active":True,"services":current["services"]}]
                 request(staff,"/api/manage.php",{"action":"save_meta","meta_v":m["v"],"master_profiles":bad},409,{"X-Token":token})
                 print("PASS stable ID rename: live employee, CRM, customer site/app, contacts and finance; original history and payments unchanged",flush=True)
-                o.close();e.close()
+                # Administrator (not owner) can create a cosmetic master in the real web editor.
+                adminpw=secrets.token_urlsafe(24)
+                mg("access_create",{"login":"admin-fixture","password":adminpw,"name":"Администратор тест","role":"administrator"})
+                admctx=ctx();adm=admctx.new_page();adm.goto(origin+"/admin/index.php")
+                adm.locator('[name=login]').fill("admin-fixture");adm.locator('[name=password]').fill(adminpw)
+                adm.locator('button[type=submit],form button').first.click()
+                adm.goto(origin+"/admin/index.php?p=specialists")
+                expect(adm.locator("#spRows .staff-save").first).to_be_visible(timeout=15000)
+                # Both client sessions are already open at the cosmetic category.
+                w.locator("#zapisService").select_option("Косметология")
+                a.locator('#bChips [data-n="Косметология"]').click()
+                adm.locator("#spAdd").click();r=adm.locator("#spRows > section").last
+                r.locator(".sp-name").fill("Косметолог тестовый")
+                r.locator("details").filter(has_text="Косметология").locator("summary").click()
+                r.locator("details").filter(has_text="Косметология").locator(".sp-all").check()
+                r.locator("[name=specialty]").fill("Косметолог")
+                r.locator(".staff-save").click()
+                expect(adm.locator(".mng-toast").filter(has_text="Имя, услуги и карточки сохранены")).to_be_visible(timeout=15000)
+                cos=next(p for p in mg("meta")["meta"]["master_profiles"] if p["name"]=="Косметолог тестовый");cosid=cos["id"]
+                expect(w.locator("#zapisMaster option[value='"+cosid+"']")).to_have_text("Косметолог тестовый",timeout=22000)
+                expect(a.locator("#bMasters [data-id='"+cosid+"']")).to_contain_text("Косметолог тестовый",timeout=22000)
+                a.locator("#bDetail").select_option(label="Чистка лица тест · 2000")
+                a.locator("#bMasters [data-id='"+cosid+"']").click()
+                a.locator("#bDate").fill(day);a.locator("#bTime").select_option("12:00")
+                a.locator("#bSend").click()
+                expect(a.locator("#s-success")).to_have_class("screen active",timeout=15000)
+                rec=json.loads((data/"leads.jsonl").read_text().splitlines()[-1])
+                assert rec["master_id"]==cosid and rec["fields"]["Услуга"]=="Чистка лица тест" and rec["source"]=="app"
+                assert any(x["master_id"]==cosid for x in mg("leads")["leads"])
+                adm.reload();expect(adm.locator("#spRows .staff-save").first).to_be_visible(timeout=15000)
+                r=adm.locator("#spRows > section").last;r.locator(".sp-active").uncheck();r.locator(".staff-save").click()
+                expect(adm.locator(".mng-toast").filter(has_text="Имя, услуги и карточки сохранены")).to_be_visible(timeout=15000)
+                expect(w.locator("#zapisMaster option[value='"+cosid+"']")).to_have_count(0,timeout=22000)
+                assert staff.request.get(origin+"/api/master-card.php?id="+cosid).status==404
+                assert json.loads((data/"leads.jsonl").read_text().splitlines()[-1])["master_id"]==cosid
+                print("PASS administrator creates cosmetic master; already-open clients refresh automatically; real selected-master lead reaches CRM; disabling hides master without deleting history",flush=True)
+                adm.close();o.close();e.close()
                 a.locator('.nav [data-go="s-more"]').click();a.locator('#s-more [data-go="s-account"]').click()
             # Fail closed when CRM is temporarily corrupted without losing account.
             p=data/"bookings.json";old=p.read_bytes();p.write_text("{invalid")

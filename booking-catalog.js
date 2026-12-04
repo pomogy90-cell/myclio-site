@@ -7,13 +7,13 @@ function categoriesFor(s){
  if(d==='ногтевой сервис'){
    if(/педикюр|стоп|пальчик/.test(n))return ['Педикюр'];
    if(/маникюр|наращивание|моделирование|укрепление/.test(n))return ['Маникюр'];
-   return ['Маникюр','Педикюр'];
+   return ['Дополнительные услуги ногтевого сервиса'];
  }
  return [s.dir];
 }
 function matches(category,s){
  var c=norm(category),d=norm(s.dir);
- if(c==='маникюр'||c==='педикюр')return categoriesFor(s).some(x=>norm(x)===c);
+ if(c==='маникюр'||c==='педикюр'||c==='дополнительные услуги ногтевого сервиса')return categoriesFor(s).some(x=>norm(x)===c);
  if(c==='макияж / брови'||c==='макияж и брови')return d==='визаж'||d==='брови, ресницы';
  if(c==='массаж'||c==='массаж / спа'||c==='спа-программы')return d==='массаж и спа';
  if(c==='парикмахерские услуги')return d==='парикмахерский зал';
@@ -50,7 +50,7 @@ function bind(category,detail,master){
  var preview=document.createElement('div');preview.className='klio-booking-masters';master.closest('label').after(preview);
  function paint(){
  var d=row(detail),list=masters(category.value,d);fillMasters(master,category.value,d,master.value);
- var sig=JSON.stringify([ready,category.value,list.map(m=>[m.id,m.name]),data.version]);
+ var sig=JSON.stringify([ready,category.value,list.map(m=>[m.id,m.name,m.card_revision]),data.version]);
  if(preview.dataset.signature!==sig){
  preview.replaceChildren();preview.dataset.signature=sig;
  var msg=message(category.value,list);if(msg){var p=document.createElement('p');p.className='klio-master-note';p.textContent=msg;preview.append(p);}
@@ -65,5 +65,5 @@ function bind(category,detail,master){
  detail.addEventListener('change',paint);
  return function(){var keep=category.value;categories().forEach(c=>{if(!Array.from(category.options).some(o=>norm(o.value)===norm(c)))category.add(new Option(c,c));});category.value=keep;selectRows(detail,category.value,'',detail.value);paint();};
 }
-g.KlioBooking={refresh,rows,masters,selectRows,row,fillMasters,bind,groups,categories,matches,message,version:()=>data.version,ready:()=>ready};
+g.KlioBooking={refresh,rows,masters,selectRows,row,fillMasters,bind,groups,categories,matches,message,version:()=>data.version,ready:()=>ready,allRows:()=>data.services.slice(),revision:()=>JSON.stringify([data.version,data.masters.map(m=>[m.id,m.card_revision])])};
 })(window);

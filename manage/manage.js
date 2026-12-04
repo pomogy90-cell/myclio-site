@@ -252,7 +252,7 @@ function boot(){
   if(S.role!=='owner'&&S.role!=='administrator'){doLogout(true);return;}
   root.innerHTML = '<div class="mng-empty">Загружаем данные…</div>';
   pushBridge();
-  var pContent = fetch(CONTENT).then(function(r){ return r.json(); }).catch(function(){ return {prices:[]}; });
+  var pContent = fetch(CONTENT,{cache:'no-store'}).then(function(r){ return r.json(); }).catch(function(){ return {prices:[]}; });
   pContent.then(function(c){
     S.dirs = (c.prices || []).map(function(x){ var pr = {}; (x.rows||[]).forEach(function(r){ var p = parseInt(String(r[1]||'').replace(/[^\d]/g,''),10); pr[String(r[0]).trim()] = isNaN(p) ? null : p; }); return {cat:x.cat, rows:(x.rows||[]).map(function(r){ return String(r[0]).trim(); }), price:pr}; });
     if(!S.dirs.some(function(d){return d.cat===SOL_DIR;})) S.dirs.push({cat:SOL_DIR,rows:SOL_SERVICES.slice(),price:{}});

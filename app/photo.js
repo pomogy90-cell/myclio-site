@@ -46,7 +46,7 @@ const KlioPhoto=(()=>{
     if(data.docs[0])d.querySelector('.wm').style.backgroundImage='url("'+data.docs[0].url+'")';
     const main=d.querySelector('main');
     function show(k){d.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.k===k)));main.replaceChildren();
-      if(k==='profile'){main.innerHTML='<h3>Профессиональный профиль</h3><dl>'+textFields.map(([key,label])=>'<div><dt>'+label+'</dt><dd>'+esc(data[key]||'Пока не указано')+'</dd></div>').join('')+'</dl>';return;}
+      if(k==='profile'){main.innerHTML='<h3>Профессиональный профиль</h3><dl>'+textFields.map(([key,label])=>'<div><dt>'+label+'</dt><dd>'+esc(data[key]||'Пока не указано')+'</dd></div>').join('')+'</dl>'+((data.services||[]).length?'<h3>Услуги специалиста</h3><ul>'+data.services.map(s=>'<li>'+esc(s.name)+'</li>').join('')+'</ul>':'');return;}
       const rows=data[k];if(!rows.length){main.textContent=k==='works'?'Работы пока не добавлены.':'Дипломы и сертификаты пока не добавлены.';return;}
       const grid=document.createElement('div');grid.className='gallery';main.append(grid);rows.forEach(x=>{const b=document.createElement('button');b.className='tile';b.innerHTML='<img alt="" src="'+esc(x.url)+'"><span>'+esc(x.title)+'</span>';b.onclick=()=>{main.innerHTML='<img class="expanded" src="'+esc(x.url)+'" alt="'+esc(x.title)+'"><p>'+esc(x.title)+'</p><button class="action">Назад</button>';main.querySelector('button').onclick=()=>show(k);};grid.append(b);});}
     for(const [k,label] of [['profile','Профиль'],['works','Работы'],['docs','Дипломы']]){const b=document.createElement('button');b.textContent=label;b.dataset.k=k;b.onclick=()=>show(k);d.querySelector('nav').append(b);}

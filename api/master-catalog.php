@@ -73,7 +73,11 @@ function klio_public_catalog() {
         if (empty($p['active']) || empty($p['configured'])) continue;
         $services=[];
         foreach ($catalog as $s) if (klio_has_service($p,$s['dir'],$s['name'])) $services[]=['dir'=>$s['dir'],'name'=>$s['name']];
-        if ($services) $masters[]=['id'=>$p['id'],'name'=>$p['name'],'services'=>$services];
+        if ($services) {
+            $path=__DIR__.'/data/master-card-'.$p['id'].'.json';
+            $stamp=is_file($path)?((string)filemtime($path).':'.(string)filesize($path)):'0';
+            $masters[]=['id'=>$p['id'],'name'=>$p['name'],'services'=>$services,'card_revision'=>$stamp];
+        }
     }
     return ['ok'=>true,'version'=>(int)($meta['v']??0),'services'=>$catalog,'masters'=>$masters];
 }

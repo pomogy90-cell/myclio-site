@@ -17,7 +17,9 @@ if($method==='POST'&&!$edit)card_fail(403,'Нужен доступ к управ
 $profile=klio_find_master(klio_profiles(klio_master_meta()??[]),'',$id);
 if(!$profile||(!$edit&&empty($profile['active'])))card_fail(404,'Специалист не найден');
 $path=__DIR__.'/data/master-card-'.$id.'.json';
-if($method==='GET')card_reply(200,['name'=>$profile['name'],'id'=>$id]+(klio_read_array($path)??['version'=>0]));
+$publicServices=[];
+foreach(klio_catalog() as $s)if(klio_has_service($profile,$s['dir'],$s['name']))$publicServices[]=['dir'=>$s['dir'],'name'=>$s['name']];
+if($method==='GET')card_reply(200,['name'=>$profile['name'],'id'=>$id,'services'=>$publicServices]+(klio_read_array($path)??['version'=>0]));
 function card_text($v,$limit){if(!is_string($v)||mb_strlen($v)>$limit)card_fail(400,'Проверьте длину текста');return trim($v);}
 function card_image($v){
  if(!is_string($v)||strlen($v)>3600000||!str_starts_with($v,'data:image/jpeg;base64,'))card_fail(400,'Требуется фотография JPEG');
@@ -41,4 +43,4 @@ $old=klio_read_array($path);$version=$old['version']??0;
 if(($x['version']??null)!==$version)card_fail(409,'Карточка уже изменилась. Откройте её заново.');
 $out['version']=$version+1;$tmp=tempnam(dirname($path),'card-');
 if(!$tmp||file_put_contents($tmp,json_encode($out,JSON_UNESCAPED_UNICODE))===false||!rename($tmp,$path)){if($tmp)@unlink($tmp);card_fail(500,'Ошибка записи');}
-card_reply(200,['name'=>$profile['name'],'id'=>$id]+$out);
+card_reply(200,['name'=>$profile['name'],'id'=>$id,'services'=>$publicServices]+$out);

@@ -1,0 +1,22 @@
+// Use Google Cloud's Maven Central mirror when the usual endpoint rate-limits CI.
+// Maven coordinates and versions are unchanged.
+def centralMirror = "https://maven-central.storage-download.googleapis.com/maven2"
+def replaceCentral = { repos ->
+    repos.configureEach { r ->
+        if (r instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository &&
+            r.url.host in ["repo.maven.apache.org", "repo1.maven.org"]) {
+            r.setUrl(centralMirror)
+        }
+    }
+}
+beforeSettings { settings ->
+    replaceCentral(settings.pluginManagement.repositories)
+    replaceCentral(settings.dependencyResolutionManagement.repositories)
+}
+allprojects {
+    replaceCentral(buildscript.repositories)
+    replaceCentral(repositories)
+    tasks.withType(Test).configureEach {
+        systemProperty "robolectric.dependency.repo.url", centralMirror
+    }
+}

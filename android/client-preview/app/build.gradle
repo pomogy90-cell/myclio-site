@@ -7,8 +7,8 @@ android {
    applicationId 'com.klio.salon.client.preview'
    minSdk 24
    targetSdk 34
-   versionCode 19
-   versionName '1.1-v18-step9'
+   versionCode 20
+   versionName '1.2-v18-specialists'
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
 }

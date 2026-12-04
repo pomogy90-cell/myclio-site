@@ -183,7 +183,7 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', function(){ navigator.serviceWorker.register('sw.js').catch(function(){}); });
 }
 </script>
-<link rel="stylesheet" href="/app/profile.css"><script src="/app/photo.js"></script></head>
+<link rel="stylesheet" href="/app/profile.css"><script src="/app/photo.js?v=masterfix1"></script></head>
 <body>
 
 <div class="shell">
@@ -357,6 +357,7 @@ let SVC=DATA.services, CERTS=DATA.certs, REVS=DATA.reviews;
 
 /* ---------- мастера из CRM ---------- */
 const escBooking=s=>String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshAppMasters();});
 function refreshAppMasters(){return KlioBooking.refresh().then(()=>{[['#bChips','#bMasters'],['#shChips','#shMasters']].forEach(([c,m])=>{const on=$(c).querySelector('.chip.on');if(on)selService(c,m,on.dataset.n,true);});});}
 
 /* ---------- профиль клиента (хранится только в его браузере) ---------- */

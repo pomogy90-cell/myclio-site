@@ -2413,7 +2413,7 @@ window.addEventListener('resize', function(){
 
 // Employee-only screens: keep the original journal renderer and common design.
 var emp={me:'',services:[]};
-function employeeMeta(m){const p=(m.master_profiles||[])[0];emp.me=p?.name||S.name;emp.services=(p?.services||[]).map(x=>x.name);}
+function employeeMeta(m){const p=(m.master_profiles||[])[0];emp.me=p?.name||S.name;S.name=emp.me;emp.services=(p?.services||[]).map(x=>x.name);}
 var empShifts=[];
 function empMoney(n){return Number(n||0).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽';}
 function empPayFields(x){
@@ -2483,7 +2483,7 @@ groupChips=function(){return '';};
 unfinishedList=function(){return [];};
 showUnfinished=function(){};
 handleDeepLink=function(){if(new URLSearchParams(location.search).get('open')==='comms')window.dispatchEvent(new Event('klio-open-comms'));};
-startPoll=function(){clearInterval(S.timer);let busy=false,leadStamp=null;S.timer=setInterval(async()=>{if(busy||document.hidden||!S.token)return;busy=true;const token=S.token;try{const j=await api('action=state&since=0');if(token!==S.token||Number(j.version||0)<Number(S.version||0))return;if(j.meta){S.meta=j.meta;employeeMeta(j.meta);}const next={};for(const x of j.items||[])next[x.id]=x;if(JSON.stringify(next)!==JSON.stringify(S.items)){S.items=next;S.version=j.version;if(!document.getElementById('mngOvl')){if(S.view==='cal')renderCal(true);if(S.view==='personalpay')renderEmpPay();if(S.view==='personalhistory')renderEmpHistory();}}const e=await api('action=events');S.evSeq=e.seq||0;const l=await api('action=leads');const stamp=JSON.stringify(l.leads);if(stamp!==leadStamp&&S.view==='leads'&&!document.querySelector('dialog[open],#mngOvl,.mng-ovl'))renderLeads();leadStamp=stamp;S.leadsCount=l.leads.filter(x=>x.status==='new').length;updateBadges();}catch(e){}finally{busy=false;}},2500);};
+startPoll=function(){clearInterval(S.timer);let busy=false,leadStamp=null;S.timer=setInterval(async()=>{if(busy||document.hidden||!S.token)return;busy=true;const token=S.token;try{const j=await api('action=state&since=0');if(token!==S.token||Number(j.version||0)<Number(S.version||0))return;const metaChanged=!!j.meta&&JSON.stringify(j.meta)!==JSON.stringify(S.meta);if(j.meta){S.meta=j.meta;employeeMeta(j.meta);}const next={};for(const x of j.items||[])next[x.id]=x;if(metaChanged||JSON.stringify(next)!==JSON.stringify(S.items)){S.items=next;S.version=j.version;if(!document.getElementById('mngOvl')){if(S.view==='cal')renderCal(true);if(S.view==='personalpay')renderEmpPay();if(S.view==='personalhistory')renderEmpHistory();}}const e=await api('action=events');S.evSeq=e.seq||0;const l=await api('action=leads');const stamp=JSON.stringify(l.leads);if(stamp!==leadStamp&&S.view==='leads'&&!document.querySelector('dialog[open],#mngOvl,.mng-ovl'))renderLeads();leadStamp=stamp;S.leadsCount=l.leads.filter(x=>x.status==='new').length;updateBadges();}catch(e){}finally{busy=false;}},2500);};
 /* Native bridge uses the same scoped session as the web API. */
 const baseLogout=doLogout;doLogout=function(silent){sessionStorage.removeItem('klio_employee_token');baseLogout(silent);emp.me='';emp.services=[];};
 

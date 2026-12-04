@@ -212,7 +212,7 @@ function unfinished_reasons($it, $now){
     if (!isset($it['reward']) || $it['reward'] === null) $r[] = 'не внесено вознаграждение';
     return $r;
 }
-function pub_item($it, $now){ $it['status'] = eff_status($it); $it['unfinished'] = unfinished_reasons($it, $now); return $it; }
+function pub_item($it, $now){ $it=klio_booking_master_view($it); $it['status'] = eff_status($it); $it['unfinished'] = unfinished_reasons($it, $now); return $it; }
 
 $method = $_SERVER['REQUEST_METHOD'];
 $body = json_decode((string)file_get_contents('php://input'), true);
@@ -311,6 +311,12 @@ if ($action === 'save_meta') {
         if (!is_array($body['master_profiles']) || count($body['master_profiles'])>300) out(['ok'=>false,'err'=>'Неверный список специалистов.'],400);
         if ((int)($body['meta_v'] ?? -1) !== (int)($m['v'] ?? 0)) out(['ok'=>false,'err'=>'Список изменился. Откройте раздел заново.'],409);
         $old=klio_profiles($m); $catalog=klio_catalog(); $profiles=[]; $names=[]; $ids=[]; $active=[];
+        // Reserve former names for the same ID: do not attach name-only legacy
+        // records to a different employee after a rename.
+        $reserved=[];
+        foreach($old as $p)foreach(array_merge([$p['name']],$p['aliases']??[]) as $n){
+            $reserved[$n][]=$p['id'];
+        }
         if (!$catalog) out(['ok'=>false,'err'=>'Прайс недоступен.'],503);
         foreach ($body['master_profiles'] as $row) {
             if (!is_array($row) || !is_string($row['name'] ?? null)) out(['ok'=>false,'err'=>'Укажите имя специалиста.'],400);
@@ -319,6 +325,8 @@ if ($action === 'save_meta') {
             if ($id!=='' && !klio_find_master($old,'',$id)) out(['ok'=>false,'err'=>'Неизвестный специалист.'],400);
             if ($id==='') { $prior=klio_find_master($old,$name); $id=$prior['id'] ?? bin2hex(random_bytes(16)); }
             if (in_array($id,$ids,true)) out(['ok'=>false,'err'=>'Повтор специалиста.'],400);
+            foreach($reserved[$name]??[] as $priorId)if($priorId!==$id)
+                out(['ok'=>false,'err'=>'Это имя уже связано с другим специалистом или его историей.'],409);
             $enabled=!empty($row['active']); $services=[];
             $legacy=klio_find_master($old,'',$id);
             foreach (($row['services'] ?? []) as $s) {
@@ -334,7 +342,10 @@ if ($action === 'save_meta') {
             }
             $legacy=klio_find_master($old,'',$id); $unassigned=$legacy && empty($legacy['configured']) && !$services;
             if ($enabled && !$services && !$unassigned) out(['ok'=>false,'err'=>'Назначьте услуги мастеру «'.$name.'» или отключите его.'],400);
-            $profiles[]=['id'=>$id,'name'=>$name,'active'=>$enabled,'configured'=>!$unassigned,'services'=>$services];
+            $aliases=$legacy['aliases']??[];
+            if($legacy&&$legacy['name']!==$name)$aliases[]=$legacy['name'];
+            $aliases=array_values(array_unique(array_filter($aliases,fn($n)=>is_string($n)&&$n!==''&&$n!==$name)));
+            $profiles[]=['id'=>$id,'name'=>$name,'active'=>$enabled,'configured'=>!$unassigned,'services'=>$services,'aliases'=>$aliases];
             $names[]=$name; $ids[]=$id; if ($enabled) $active[]=$name;
         }
         foreach ($old as $o) if (!in_array($o['id'],$ids,true)) out(['ok'=>false,'err'=>'Существующего специалиста можно отключить, но не удалять.'],400);
@@ -352,11 +363,13 @@ if ($action === 'save_meta') {
         if(is_string($tmp))@unlink($tmp);
         out(['ok'=>false,'err'=>'Не удалось сохранить список.'],503);
     }
+    $m['master_profiles_view']=klio_profiles($m);
     out(['ok'=>true,'meta'=>$m]);
 }
 
 /* ================= LEADS: заявки с сайта/приложения ================= */
 function lead_row($j){
+    $j=klio_lead_master_view($j);
     $f = is_array($j['fields'] ?? null) ? $j['fields'] : [];
     /* желаемые дата/время: нормализуем из возможных вариантов полей */
     $wdate = ''; $wtime = '';
@@ -529,10 +542,13 @@ if ($action === 'save') {
     if(!$isNew&&$prev&&array_key_exists('expected_v',$body)&&(!is_int($body['expected_v'])||$body['expected_v']!==(int)($prev['v']??0)))
         out(['ok'=>false,'reason'=>'stale_booking','err'=>'Запись изменена другим пользователем. Откройте актуальную запись.'],409);
     $prevServices=$prev['services'] ?? [$prev['service'] ?? ''];
-    $assignmentChanged=$isNew || ($prev && (($prev['spec'] ?? '')!==$spec || ($prev['dir'] ?? '')!==$dir || $prevServices!==$services));
-    $masterMeta=jread($F_META,[]);
+    $masterMeta=jread($F_META,[]);$profiles=klio_profiles($masterMeta);
+    $prevLabel=$prev?klio_master_label($prev['spec_id']??'',$prev['spec']??'',$profiles):'';
+    // A stale editor may still submit the original label for the same ID.
+    if($prev&&($prev['spec']??'')===$spec)$spec=$prevLabel;
+    $assignmentChanged=$isNew || ($prev && ($prevLabel!==$spec || ($prev['dir'] ?? '')!==$dir || $prevServices!==$services));
     if ($assignmentChanged && !klio_assignment_ok($masterMeta,$spec,$dir,$services)) out(['ok'=>false,'err'=>'Специалист не оказывает выбранные услуги.'],422);
-    $profile=klio_find_master(klio_profiles($masterMeta),$spec);
+    $profile=klio_find_master($profiles,$spec);
     $specId=$profile['id'] ?? null;
 
     $done   = !empty($body['done']) ? 1 : 0;
@@ -647,7 +663,7 @@ if ($action === 'save') {
         $hist[] = 'Изменено время: ' . $dRus($date) . ' ' . $start . '–' . $end;
     $oldSvcLine = (isset($old['services']) && is_array($old['services']) && $old['services']) ? implode(' + ', $old['services']) : (string)($old['service'] ?? '');
     if ($oldSvcLine !== $svcLine) $hist[] = ($oldSvcLine === '' ? 'Указана услуга: ' : 'Изменены услуги: ') . $svcLine;
-    if (($old['spec'] ?? '') !== $spec) $hist[] = 'Изменён специалист: ' . $spec;
+    if ($prevLabel !== $spec) $hist[] = 'Изменён специалист: ' . $spec;
     if (($old['client'] ?? '') !== $client) $hist[] = 'Изменён клиент: ' . $client;
     if (($old['phone'] ?? '') !== $phone) $hist[] = 'Изменён телефон';
     if (($old['comment'] ?? '') !== $comm && $comm !== '') $hist[] = 'Изменён комментарий';
@@ -667,7 +683,7 @@ if ($action === 'save') {
     $it = $old;
     $it['date'] = $date; $it['start'] = $start; $it['end'] = $end;
     $it['client'] = $client; $it['phone'] = $phone; $it['comment'] = $comm;
-    $it['dir'] = $dir; $it['service'] = $serv; $it['services'] = $services; $it['spec'] = $spec;
+    $it['dir'] = $dir; $it['service'] = $serv; $it['services'] = $services; $it['spec'] = $assignmentChanged?$spec:($old['spec']??$spec);
     if ($assignmentChanged) $it['spec_id']=$specId;
     if(array_key_exists('price',$body))$it['price']=$body['price'];
     if(($old['price']??null)!==($it['price']??null))$hist[]='Изменена стоимость услуги';

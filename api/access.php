@@ -16,7 +16,12 @@ function ka_transaction($write,$fn){
   }return $result;
  }finally{flock($fp,LOCK_UN);fclose($fp);}
 }
-function ka_public($u){return array_intersect_key($u,array_flip(['id','login','name','role','active','rev','master_id']));}
+require_once __DIR__.'/master-catalog.php';
+function ka_public($u){
+ $v=array_intersect_key($u,array_flip(['id','login','name','role','active','rev','master_id']));
+ if(($v['role']??'')==='employee'&&!empty($v['master_id']))$v['name']=klio_master_label($v['master_id'],$v['name']??'');
+ return $v;
+}
 function ka_login_name($v){if(!is_string($v)||!preg_match('/^[a-zA-Z0-9._-]{3,48}$/D',$v))throw new InvalidArgumentException('Логин: 3–48 латинских букв, цифр или ._-');return strtolower($v);}
 function ka_password($v){if(!is_string($v)||strlen($v)<12||strlen($v)>72)throw new InvalidArgumentException('Пароль: от 12 до 72 байт.');return password_hash($v,PASSWORD_DEFAULT);}
 function ka_name($v){if(!is_string($v)||trim($v)===''||mb_strlen(trim($v))>80)throw new InvalidArgumentException('Укажите имя до 80 символов.');return trim($v);}

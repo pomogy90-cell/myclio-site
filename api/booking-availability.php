@@ -60,7 +60,7 @@ function klio_av_interval($dir,$book,$id,$name,$date,$start,$end=null,$exclude='
     foreach($book['items'] as $it){
         if(!is_array($it))throw new RuntimeException('Invalid booking row');
         if(!empty($it['deleted'])||in_array($it['state']??'',['canceled','noshow'],true)||($it['id']??'')===$exclude||($it['date']??'')!==$date)continue;
-        if(!klio_av_same($id,$name,$it['spec_id']??'',$it['spec']??''))continue;
+        if(!klio_av_same($id,$name,$it['spec_id']??'',klio_master_label($it['spec_id']??'',$it['spec']??'')))continue;
         if(!klio_av_time($it['start']??null)||!klio_av_time($it['end']??null)||$it['start']>=$it['end'])throw new RuntimeException('Invalid occupied interval');
         if(($end!==null&&$it['start']<$end&&$it['end']>$start)||($end===null&&$it['start']<=$start&&$it['end']>$start))
             return ['available'=>false,'reason'=>'slot_busy','schedule_basis'=>$shift['basis']];

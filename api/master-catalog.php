@@ -38,6 +38,33 @@ function klio_find_master($profiles,$name,$id='') {
     foreach ($profiles as $p) if (($id!=='' && ($p['id'] ?? '')===$id) || ($id==='' && ($p['name'] ?? '')===$name)) return $p;
     return null;
 }
+/* Current display identity. IDs are authoritative; aliases are display/legacy
+   calendar compatibility only, never an authentication or employee-scope grant. */
+function klio_current_profiles() {
+    static $profiles=null;
+    if($profiles===null)$profiles=klio_profiles(klio_master_meta()??[]);
+    return $profiles;
+}
+function klio_master_label($id,$name,$profiles=null) {
+    $profiles=$profiles??klio_current_profiles();
+    $id=(string)$id;$name=(string)$name;
+    if($id!=='')return klio_find_master($profiles,'',$id)['name']??$name;
+    if($name==='')return '';
+    $matches=[];
+    foreach($profiles as $p)if(($p['name']??'')===$name||in_array($name,$p['aliases']??[],true))$matches[]=$p['name'];
+    return count($matches)===1?$matches[0]:$name;
+}
+function klio_booking_master_view($it,$profiles=null) {
+    if(isset($it['spec']))$it['spec']=klio_master_label($it['spec_id']??'',$it['spec'],$profiles);
+    return $it;
+}
+function klio_lead_master_view($row,$profiles=null) {
+    if(isset($row['fields']['Мастер'])) {
+        $id=klio_lead_master_id($row);
+        $row['fields']['Мастер']=klio_master_label($id,$row['fields']['Мастер'],$profiles);
+    }
+    return $row;
+}
 function klio_public_catalog() {
     $meta=klio_master_meta();
     $catalog=klio_catalog();

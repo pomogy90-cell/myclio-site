@@ -82,7 +82,7 @@ function ca_history(array $c):array{
         $mine=[];$requests=[];$visits=[];$now=date('Y-m-d H:i');
         foreach($leads as $id=>$l){
             if(($l['client_id']??null)!==$c['id'])continue;
-            $mine[$id]=true;$s=$map[$id]??[];$f=$l['fields']??[];
+            $mine[$id]=true;$s=$map[$id]??[];$f=klio_lead_master_view($l)['fields']??[];
             $state=$s['booking_state']??null;
             if(!$state)$state=match($s['s']??'new'){'cancel'=>'canceled','deleted'=>'deleted','done'=>'processed',default=>'pending_confirmation'};
             $requests[]=['id'=>$id,'service'=>$f['Услуга']??$l['type']??'','master'=>$f['Мастер']??'','date'=>$l['booking']['requested_date']??$f['Желаемая дата']??'','start'=>$l['booking']['requested_time']??$f['Желаемое время']??'','status'=>$state,'booking_id'=>$s['booking_id']??null,'created'=>(int)($l['ts']??0),'loyalty'=>klio_loy_display($l['loyalty']??null)];
@@ -92,7 +92,7 @@ function ca_history(array $c):array{
             if($own!==$c['id']&&($own!==null||!isset($mine[$it['source_lead']??''])))continue;
             if(!empty($it['deleted']))continue;
             $state=klio_lead_booking_state($it);$date=(string)($it['date']??'');$start=(string)($it['start']??'');
-            $visits[]=['id'=>$it['id'],'date'=>$date,'start'=>$start,'end'=>$it['end']??'','service'=>$it['service']??'','master'=>$it['spec']??'','status'=>$state,'upcoming'=>$state==='confirmed'&&"$date $start">=$now,'loyalty'=>klio_loy_display($it['loyalty']??null)];
+            $visits[]=['id'=>$it['id'],'date'=>$date,'start'=>$start,'end'=>$it['end']??'','service'=>$it['service']??'','master'=>klio_master_label($it['spec_id']??'',$it['spec']??''),'status'=>$state,'upcoming'=>$state==='confirmed'&&"$date $start">=$now,'loyalty'=>klio_loy_display($it['loyalty']??null)];
         }
         usort($requests,fn($a,$b)=>$b['created']<=>$a['created']);
         usort($visits,fn($a,$b)=>$a['upcoming']!==$b['upcoming']?($a['upcoming']?-1:1):($a['upcoming']?1:-1)*strcmp($a['date'].' '.$a['start'],$b['date'].' '.$b['start']));

@@ -24,7 +24,7 @@ const KlioPhoto=(()=>{
   }
   function register(list){list.forEach(p=>{if(p.id)names.set(p.name,p.id);});}
   if(offline){const saved=JSON.parse(localStorage.getItem('klio-roster')||'[]');register([{"name": "Ира Парикмахер", "id": "legacy-cab4727c1c363a99d63b754a", "active": true}, {"name": "Наталья Косметолог", "id": "legacy-68b3951ffd32914376216f35", "active": true}, {"name": "Ангелина Мастер маникюра", "id": "legacy-70a252325340171b88ddb888", "active": true}, {"name": "Роман масажист", "id": "legacy-97f3206a49bc87513a0fa5a8", "active": true}, {"name": "Дина Масажист", "id": "legacy-eb40a6998b82f6ceba3da718", "active": true}]);register(saved);}
-  function roster(list){register(list);if(offline)localStorage.setItem('klio-roster',JSON.stringify(list.map(({id,name,active,services,configured})=>({id,name,active,services,configured}))));}
+  function roster(list){names.clear();register(list);if(offline)localStorage.setItem('klio-roster',JSON.stringify(list.map(({id,name,active,services,configured})=>({id,name,active,services,configured}))));}
   function identity(n,id){return id||names.get(n);}
   const loads=new Map();
   function image(n,size,id){
@@ -42,7 +42,7 @@ const KlioPhoto=(()=>{
   const textFields=[['specialty','Специализация'],['techniques','Направления и техники'],['status','Квалификация / профессиональный статус'],['since','Год начала практики']];
   function view(n,id,data){
     const d=document.createElement('dialog');d.className='klio-file';d.setAttribute('aria-label','Карточка мастера');
-    d.innerHTML='<header><div class="wm"></div><span class="brand">КЛИО</span><button type="button" class="x" aria-label="Закрыть">×</button><div class="hero">'+(data.portrait?'<img class="face" src="'+esc(data.portrait)+'" alt="Портрет мастера">':'')+'<div><h2>'+esc(n.split(' ')[0])+'</h2>'+esc(data.specialty||n)+'</div></div></header><nav></nav><main></main>';
+    d.innerHTML='<header><div class="wm"></div><span class="brand">КЛИО</span><button type="button" class="x" aria-label="Закрыть">×</button><div class="hero">'+(data.portrait?'<img class="face" src="'+esc(data.portrait)+'" alt="Портрет мастера">':'')+'<div><h2>'+esc(n)+'</h2>'+esc(data.specialty||n)+'</div></div></header><nav></nav><main></main>';
     if(data.docs[0])d.querySelector('.wm').style.backgroundImage='url("'+data.docs[0].url+'")';
     const main=d.querySelector('main');
     function show(k){d.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.k===k)));main.replaceChildren();
@@ -56,7 +56,7 @@ const KlioPhoto=(()=>{
   async function compress(file,longSide){
     const url=URL.createObjectURL(file);try{const im=new Image();im.src=url;await im.decode();const scale=Math.min(1,longSide/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(im.width*scale));c.height=Math.max(1,Math.round(im.height*scale));const ctx=c.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(im,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.83);}finally{URL.revokeObjectURL(url);}
   }
-  async function editor(host,p,token){
+  async function editor(host,p,token,saveAll){
     const box=document.createElement('div');box.className='staff-editor';host.querySelector('.sp-cats').before(box);
     let data=p._card;
     try{if(!data)data=p.id?await access(p.id,null,token):fresh('');}catch{box.textContent='Не удалось загрузить карточку. ';const retry=document.createElement('button');retry.textContent='Повторить';box.append(retry);retry.onclick=()=>{box.remove();editor(host,p,token);};return;}
@@ -65,14 +65,14 @@ const KlioPhoto=(()=>{
     const sections=box.querySelectorAll('section'),output=box.querySelector('output'),save=box.querySelector('.staff-save');let busy=0;
     function status(msg){output.textContent=msg;}box.addEventListener('input',()=>p.cardDirty=true);box.addEventListener('change',()=>p.cardDirty=true);
     function preview(){box.querySelector('.staff-avatar').innerHTML=data.portrait?'<img alt="Портрет" src="'+esc(data.portrait)+'">':'';}preview();
-    function upload(input,apply,limit){input.onchange=async()=>{if(!input.files[0])return;busy++;save.disabled=true;try{const url=await compress(input.files[0],limit);apply(url,input.files[0].name);status('Изменения готовы к сохранению.');}catch{status('Не удалось прочитать изображение. Выберите JPEG или PNG.');}finally{input.value='';busy--;save.disabled=busy>0;}};}
+    function upload(input,apply,limit){input.onchange=async()=>{if(!input.files[0])return;busy++;box.dataset.uploadBusy='1';save.disabled=true;try{const url=await compress(input.files[0],limit);apply(url,input.files[0].name);status('Изменения готовы к сохранению.');}catch{status('Не удалось прочитать изображение. Выберите JPEG или PNG.');}finally{input.value='';busy--;box.dataset.uploadBusy=busy?'1':'0';save.disabled=busy>0;}};}
     upload(sections[0].querySelector('input'),url=>{data.portrait=url;preview();},640);
     textFields.forEach(([key,label])=>{const l=document.createElement('label');l.textContent=label;const field=document.createElement('input');field.value=data[key];field.maxLength=180;field.name=key;if(key==='since'){field.type='number';field.min='1900';field.max=new Date().getFullYear();}field.oninput=()=>{data[key]=field.value;};l.append(field);sections[1].append(l);});
     for(const [k,node] of [['works',sections[2]],['docs',sections[3]]]){const list=document.createElement('div');node.append(list);
       function draw(){list.replaceChildren();data[k].forEach((row,i)=>{const entry=document.createElement('div');entry.className='staff-media';entry.innerHTML='<img alt="" src="'+esc(row.url)+'"><label>'+(k==='docs'?'Название, организация и год':'Название работы')+'<input maxlength="160"></label><button type="button">Убрать</button>';const inp=entry.querySelector('input');inp.value=row.title;inp.oninput=()=>row.title=inp.value;entry.querySelector('button').onclick=()=>{p.cardDirty=true;data[k].splice(i,1);draw();};list.append(entry);});}
       draw();const l=document.createElement('label');l.textContent=k==='docs'?'Загрузить диплом или сертификат':'Добавить фотографию работы';const input=document.createElement('input');input.type='file';input.accept='image/*';l.append(input);node.append(l);
       upload(input,(url,title)=>{data[k].push({url,title:title.replace(/\.[^.]+$/,'')});draw();},k==='docs'?1600:1200);}
-    save.onclick=async()=>{if(!box.querySelector('[name=since]').reportValidity())return;if(!p.id){status('Материалы подготовлены. Для нового сотрудника выберите услуги и нажмите «Сохранить список».');return;}
+    save.onclick=async()=>{if(!box.querySelector('[name=since]').reportValidity())return;if(saveAll){saveAll();return;}if(!p.id){status('Материалы подготовлены. Для нового сотрудника выберите услуги и нажмите «Сохранить список».');return;}
       save.disabled=true;try{const result=await access(p.id,data,token);data.version=result.version;p.cardDirty=false;status('Карточка сохранена.');}catch(e){status(e.message);}finally{save.disabled=false;}};
   }
   return {image,card,editor,roster,access,bindPreview};

@@ -45,7 +45,7 @@ function fin_project($s,$b,$cash){
   if(!empty($it['deleted'])||!empty($it['state'])||!fin_date($it['date']??null))continue;
   $id=(string)$it['id'];$a=max(0,(int)($it['amount']??0))*100;$r=max(0,(int)($it['reward']??0))*100;$pay=$it['pay']??'';
   $at=(int)($it['paid_at']??0);if(!$at&&$pay==='cash')$at=(int)($it['cash_at']??0);
-  $date=$at?fin_day($at):$it['date'];$x=['dir'=>(string)($it['dir']??'Без направления'),'master'=>(string)($it['spec']??''),'pay'=>$pay];
+  $date=$at?fin_day($at):$it['date'];$x=['dir'=>(string)($it['dir']??'Без направления'),'master'=>klio_master_label($it['spec_id']??'',$it['spec']??''),'pay'=>$pay];
   if($a>0&&in_array($pay,['cash','qr','sbp','term'],true))$rows[]=fin_row('booking:'.$id.':income',$date,'income',$a,$pay,'service',(string)($it['service']??'Услуга'),'crm',$x);
   if($r>0)$rows[]=fin_row('booking:'.$id.':reward',$date,'expense',$r,$pay==='cash'?'cash':'','reward','Вознаграждение мастеру','crm',$x);
  }

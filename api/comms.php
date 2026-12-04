@@ -19,7 +19,7 @@ $contacts=ka_transaction(false,function($state) use ($me) {
     foreach ($state['users'] as $u) {
         if (!$u['active'] || $u['id']===$me['id']) continue;
         if ($me['role']==='employee' && !in_array($u['role'],['owner','administrator'],true)) continue;
-        $out[$u['id']]=['id'=>$u['id'],'name'=>$u['name']];
+        $out[$u['id']]=['id'=>$u['id'],'name'=>ka_public($u)['name']];
     }
     return $out;
 });

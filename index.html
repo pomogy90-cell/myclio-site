@@ -838,6 +838,7 @@ var bookingPaint=['zapis','bk','ct'].map(function(p){return KlioBooking.bind(doc
 function refreshSiteMasters(){KlioBooking.refresh().then(function(){bookingPaint.forEach(function(fn){fn();});});}
 refreshSiteMasters();
 window.addEventListener('hashchange',refreshSiteMasters);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshSiteMasters();});
 document.addEventListener('click',function(e){if(e.target.closest('.js-book,.js-book-svc'))refreshSiteMasters();});
 wireLead('zapisForm', 'Запись', function(){ return {'Имя':gv('zapisName'),'Телефон':gv('zapisPhone'),'Услуга':siteBooking('zapis').service,'Направление':siteBooking('zapis').dir,'Мастер':siteBooking('zapis').master,'ID мастера':siteBooking('zapis').id,'Желаемая дата':gv('zapisDateD'),'Желаемое время':gv('zapisDateT'),'__hp':gv('zapisHp')}; }, 'zapisPd', document.getElementById('zapisOk'), 'zapis_sent');
 wireLead('ctForm', 'Заявка со страницы контактов', function(){ return {'Имя':gv('ctName'),'Телефон':gv('ctPhone'),'Услуга':siteBooking('ct').service,'Направление':siteBooking('ct').dir,'Мастер':siteBooking('ct').master,'ID мастера':siteBooking('ct').id,'Желаемая дата':gv('ctDateD'),'Желаемое время':gv('ctDateT'),'Комментарий':gv('ctComment'),'__hp':gv('ctHp')}; }, 'ctPd', document.getElementById('ctOk'), 'contact_sent');

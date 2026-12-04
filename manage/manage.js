@@ -261,7 +261,7 @@ function boot(){
     S.version = j.version;
     S.items = {};S.itemVersions={};
     (j.items || []).forEach(applyItem);
-    if (j.meta) S.meta = j.meta;
+    if (j.meta) setMasterMeta(j.meta);
     if (j.cash) { S.cash = j.cash; S.cashStamp = cashStamp(j.cash); }
     S.lastSeen = Math.floor(Date.now()/1000);
     try { S.lastSeen = +(localStorage.getItem('klio_manage_seen') || S.lastSeen); } catch(e){}
@@ -300,7 +300,7 @@ function applyItem(it){
   var v=Number(it.v)||0;
   if(Object.prototype.hasOwnProperty.call(S.itemVersions,it.id)&&S.itemVersions[it.id]>=v)return false;
   S.itemVersions[it.id]=v;
-  if(it.deleted)delete S.items[it.id];else S.items[it.id]=it;
+  if(it.deleted)delete S.items[it.id];else {const p=masterProfiles().find(p=>it.spec_id&&p.id===it.spec_id);S.items[it.id]=p?{...it,spec:p.name}:it;}
   return true;
 }
 var leadCountSerial=0;
@@ -320,8 +320,7 @@ function poll(){
   var token=S.token,since=S.version;
   api('action=state&since='+since).then(function(j){
     if(S.token!==token||j.version<since)return;
-    var metaChanged=!!j.meta&&JSON.stringify(j.meta)!==JSON.stringify(S.meta);
-    if(j.meta)S.meta=j.meta;
+    var metaChanged=!!j.meta&&setMasterMeta(j.meta);
     if(j.cash){
       var cs=cashStamp(j.cash);
       if(cs!==S.cashStamp){S.cashStamp=cs;S.cash=j.cash;if(S.view==='bal')renderBal();if(S.view==='finance'&&window.KlioFinance)window.KlioFinance.changed();}
@@ -335,12 +334,12 @@ function poll(){
     // Only state responses advance the cursor, never save/delete responses.
     S.version=j.version;
     if(changed||metaChanged){
-      markSeen();refreshViews();updateBadges();
+      markSeen();refreshViews();if(metaChanged&&S.view==='leads')renderLeads(true);updateBadges();
       var modal=document.getElementById('mngCardModal');
       if(modal&&modal.dataset.bid&&!S.dirty&&!document.getElementById('mngAsk')&&!document.getElementById('mngClientProfile')){
         var bid=modal.dataset.bid;
         if(!S.items[bid])modal.closest('.mng-ovl').remove();
-        else if(+modal.dataset.version!==+S.items[bid].v)openCard(bid,true);
+        else if(metaChanged||+modal.dataset.version!==+S.items[bid].v)openCard(bid,true);
       }
     }
   }).then(function(){
@@ -553,6 +552,22 @@ function dateStrip(){
 }
 /* направления (категории услуг) из прайса */
 function allDirs(){ return S.dirs.map(function(d){ return d.cat; }); }
+function setMasterMeta(meta){
+  if(!meta||Number(meta.v||0)<Number(S.meta.v||0))return false;
+  const old=masterProfiles(), changed=JSON.stringify(meta)!==JSON.stringify(S.meta);
+  S.meta=meta;
+  const profiles=masterProfiles(), byId=new Map(profiles.map(p=>[p.id,p]));
+  const label=(name,id)=>{
+    if(id)return byId.get(id)?.name||name;
+    const matches=profiles.filter(p=>p.name===name||(p.aliases||[]).includes(name));
+    return matches.length===1?matches[0].name:name;
+  };
+  for(const it of Object.values(S.items))it.spec=label(it.spec,it.spec_id);
+  const renamed=n=>{const p=old.find(x=>x.name===n);return p?.id?(byId.get(p.id)?.name||n):n;};
+  S.fSpec=renamed(S.fSpec);if(S.lst)S.lst.spec=renamed(S.lst.spec);if(S.bal)S.bal.fSpec=renamed(S.bal.fSpec);
+  if(window.KlioPhoto||typeof KlioPhoto!=='undefined')KlioPhoto.roster(profiles);
+  return changed;
+}
 function masterProfiles(){
   if(Array.isArray(S.meta.master_profiles)) return S.meta.master_profiles;
   if(Array.isArray(S.meta.master_profiles_view)) return S.meta.master_profiles_view;
@@ -2452,7 +2467,7 @@ function renderSpecs(){
     draft.forEach(function(p,i){
       var card=document.createElement('section'); card.style.cssText='border:1px solid #e4d9c8;border-radius:12px;padding:12px;margin:0 0 12px;';
       card.innerHTML='<label class="mng-lbl">Имя специалиста</label><input class="mng-inp sp-name" maxlength="40" value="'+esc(p.name)+'" placeholder="Имя специалиста"><label style="display:block;margin:10px 0"><input type="checkbox" class="sp-active" '+(p.active?'checked':'')+'> Принимает клиентов</label><div class="sp-cats"></div>'+(!p.id&&!S.meta.specialists.includes(p.name)?'<button class="mng-btn sm sp-remove">Убрать новую карточку</button>':'');
-      KlioPhoto.editor(card,p,S.token);
+      KlioPhoto.editor(card,p,S.token,()=>document.getElementById('spSave')?.click());
       card.querySelector('.sp-name').oninput=function(){p.name=this.value;};
       card.querySelector('.sp-active').onchange=function(){p.active=this.checked;};
       var remove=card.querySelector('.sp-remove'); if(remove)remove.onclick=function(){draft.splice(i,1);render();};
@@ -2475,13 +2490,16 @@ function renderSpecs(){
   render();
   document.getElementById('spAdd').onclick=function(){draft.push({id:'',name:'',active:true,services:[]});render();host.lastElementChild.querySelector('.sp-name').focus();};
   document.getElementById('spSave').onclick=function(){
+    if(this.disabled)return;
+    if(host.querySelector('[data-upload-busy="1"]')){toast('Дождитесь обработки фотографии');return;}
+    for(const input of host.querySelectorAll('.staff-editor [name=since]'))if(!input.reportValidity())return;
     if(draft.some(function(p){return !p.name.trim()||(p.active&&!p.legacy&&!p.services.length);})){toast('Укажите имя и услуги каждого активного специалиста');return;}
     var btn=this;btn.disabled=true;
     api(null,{action:'save_meta',meta_v:version,master_profiles:draft.map(({id,name,active,services})=>({id,name,active,services}))}).then(async function(j){
-      S.meta=j.meta;KlioPhoto.roster(masterProfiles());version=S.meta.v;
+      setMasterMeta(j.meta);version=S.meta.v;
       for(const row of draft){if(!row.id){row.id=masterProfiles().find(p=>p.name===row.name.trim()).id;row.newCard=true;}
         if((row.newCard||row.cardDirty)&&row._card){const saved=await KlioPhoto.access(row.id,row._card,S.token);row._card.version=saved.version;row.newCard=false;row.cardDirty=false;}}
-      toast('Список сохранён');renderSpecs();}).catch(function(e){btn.disabled=false;toast(e.msg||'Не сохранилось');});
+      toast('Имя, услуги и карточки сохранены');renderSpecs();}).catch(function(e){btn.disabled=false;toast(e.msg||e.message||'Не сохранилось');});
   };
 }
 

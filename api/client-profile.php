@@ -57,7 +57,7 @@ function klio_cp_build($dir,$kind,$id){
         if($cid?klio_cp_id($l['client_id']??null)!==$cid:$lid!==$anchorLead)continue;
         $matched[$lid]=true;$status=$map[$lid]??[];
         $result['requests'][]=['id'=>$lid,'created'=>(int)($l['ts']??0),'date'=>$l['date']??'','source'=>$l['source']??(($l['page']??'')==='app'?'app':'site'),
-            'service'=>$l['fields']['Услуга']??$l['type']??'','master'=>$l['fields']['Мастер']??'',
+            'service'=>$l['fields']['Услуга']??$l['type']??'','master'=>klio_lead_master_view($l)['fields']['Мастер']??'',
             'requested_date'=>$l['booking']['requested_date']??$l['fields']['Желаемая дата']??'',
             'requested_time'=>$l['booking']['requested_time']??$l['fields']['Желаемое время']??'',
             'status'=>$status['s']??'new','booking_id'=>$status['booking_id']??null,'booking_state'=>$status['booking_state']??null];
@@ -69,7 +69,7 @@ function klio_cp_build($dir,$kind,$id){
         if($cid?($own!==$cid&&($own!==null||!$linked)):(!$linked&&!($kind==='booking'&&$bid===$id)))continue;
         if(!empty($it['deleted']))$deleted[$bid]=true;
         $row=['id'=>$bid,'source_lead'=>$it['source_lead']??null,'date'=>$it['date']??'','start'=>$it['start']??'','end'=>$it['end']??'',
-            'service'=>$it['service']??'','services'=>$it['services']??[],'master'=>$it['spec']??'',
+            'service'=>$it['service']??'','services'=>$it['services']??[],'master'=>klio_master_label($it['spec_id']??'',$it['spec']??''),
             'state'=>klio_lead_booking_state($it),'price'=>$it['price']??null,'paid'=>$it['amount']??null];
         $result['visits'][$bid]=$row;
     }
@@ -81,7 +81,7 @@ function klio_cp_build($dir,$kind,$id){
             if(!isset($deleted[$bid])||($ev['obj']??'')!=='booking'||($ev['type']??'')!=='delete')continue;
             $s=$ev['snap']??[];
             foreach(['date','start','end','service','services','price'] as $k)if(isset($s[$k]))$result['visits'][$bid][$k]=$s[$k];
-            $result['visits'][$bid]['master']=$s['spec']??'';
+            $result['visits'][$bid]['master']=klio_master_label($s['spec_id']??'',$s['spec']??'');
             $result['visits'][$bid]['paid']=$s['amount']??null;
         }}finally{fclose($f);}
     }

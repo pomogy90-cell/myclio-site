@@ -1,7 +1,7 @@
 name: CLIO V18 specialist identity regression
 on:
   push:
-    branches: [fix/v18-master-identity-sync]
+    branches: [fix/v18-master-identity-sync, fix/v18-master-catalog-flow]
 permissions:
   contents: read
 jobs:

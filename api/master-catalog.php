@@ -75,7 +75,7 @@ function klio_public_catalog() {
         foreach ($catalog as $s) if (klio_has_service($p,$s['dir'],$s['name'])) $services[]=['dir'=>$s['dir'],'name'=>$s['name']];
         if ($services) $masters[]=['id'=>$p['id'],'name'=>$p['name'],'services'=>$services];
     }
-    return ['ok'=>true,'services'=>$catalog,'masters'=>$masters];
+    return ['ok'=>true,'version'=>(int)($meta['v']??0),'services'=>$catalog,'masters'=>$masters];
 }
 function klio_assignment_ok($meta,$name,$dir,$services) {
     if ($dir==='Солярий') return in_array($name,['Солярий синий','Солярий оранжевый'],true);

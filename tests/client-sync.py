@@ -191,7 +191,7 @@ with tempfile.TemporaryDirectory(prefix="klio-client-sync-") as tmp:
                 new=o.locator("#spRows > section").last
                 new.locator(".sp-name").fill("Новый специалист")
                 new.locator("details summary").first.click()
-                new.locator(".sp-services input").first.check()
+                new.locator(".sp-all").first.check()
                 new.locator("[name=specialty]").fill("Педикюр")
                 new.locator(".staff-save").click()
                 expect(o.locator(".mng-toast").filter(has_text="Имя, услуги и карточки сохранены")).to_be_visible(timeout=15000)
@@ -199,7 +199,22 @@ with tempfile.TemporaryDirectory(prefix="klio-client-sync-") as tmp:
                 created=next(p for p in m["master_profiles"] if p["name"]=="Новый специалист")
                 assert created["id"]!=mid and created["services"][0]["name"]==service
                 r=staff.request.get(origin+"/api/master-card.php?id="+created["id"]);assert r.ok and r.json()["specialty"]=="Педикюр"
-                print("PASS owner card save creates specialist and persists profile and services",flush=True)
+                cid=created["id"]
+                w.goto(origin+"/#page-zapis");w.reload();w.locator("#zapisService").select_option("Педикюр")
+                w.locator("#zapisForm .kl-service-trigger").click();w.locator("#zapisDetail-panel .kl-service-option").filter(has_text=service).click()
+                expect(w.locator("#zapisMaster option[value='"+cid+"']")).to_have_text("Новый специалист",timeout=15000)
+                w.locator("#zapisForm [data-master-profile='"+cid+"']").click()
+                expect(w.get_by_role("dialog",name="Карточка мастера")).to_contain_text("Педикюр")
+                w.get_by_role("button",name="Закрыть",exact=True).click()
+                a.locator('.nav [data-go="s-book"]').click();a.locator('#bChips [data-n="Педикюр"]').click()
+                a.locator("#bDetail").select_option(label=service+" · 3500")
+                expect(a.locator("#bMasters [data-id='"+cid+"']")).to_contain_text("Новый специалист",timeout=15000)
+                a.locator("#bMasters [data-master-profile='"+cid+"']").click()
+                expect(a.get_by_role("dialog",name="Карточка мастера")).to_contain_text("Педикюр")
+                a.get_by_role("button",name="Закрыть",exact=True).click()
+                a.locator('#bChips [data-n="Маникюр"]').click()
+                expect(a.locator("#bMasters [data-id='"+cid+"']")).to_have_count(0)
+                print("PASS owner category assignment automatically publishes new master and profile to independent website and app; unrelated category excludes master",flush=True)
                 # Rename an existing master, preserving bookings, history, and account IDs.
                 o.reload();expect(o.locator("#spRows .staff-save").first).to_be_visible(timeout=15000)
                 original=next(p for p in mg("meta")["meta"]["master_profiles"] if p["id"]==mid)

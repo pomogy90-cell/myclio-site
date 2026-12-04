@@ -1,7 +1,7 @@
 /* КЛИО · Service Worker · v4 (27.11.2026)
    API и HTML — всегда из сети; изображения — сначала сеть (фото из админки
    обновляются сразу), офлайн — кэш; прочая статика — cache-first. */
-var CACHE = 'klio-client-sync-v18-masterfix1';
+var CACHE = 'klio-client-sync-v18-masterflow2';
 var STATIC = [
   './', 'index.html', 'manifest.webmanifest',
   'icon-192.png', 'icon-512.png', 'apple-touch-icon.png',
@@ -25,7 +25,7 @@ self.addEventListener('activate', function(e){
 self.addEventListener('fetch', function(e){
   var url = new URL(e.request.url);
   if (e.request.method !== 'GET') return;                 /* POST (заявки) — только сеть */
-  if (url.pathname.indexOf('/api/') === 0 || url.pathname.indexOf('/account/') === 0) return;         /* API не кэшируем */
+  if (url.pathname.indexOf('/api/') === 0 || url.pathname.indexOf('/account/') === 0 || url.pathname==='/booking-catalog.js' || url.pathname==='/app/photo.js') return;         /* API не кэшируем */
   if (url.pathname.endsWith('.html') || url.pathname.endsWith('/app/')) {
     /* HTML: сначала сеть, при офлайне — кэш */
     e.respondWith(

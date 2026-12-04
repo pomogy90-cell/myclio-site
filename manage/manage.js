@@ -2457,34 +2457,36 @@ function renderSpecs(){
   var body=document.getElementById('mngBody');
   KlioPhoto.roster(masterProfiles());
   var draft=masterProfiles().map(function(p){return {id:p.id||'',legacy:p.configured===false,name:p.name,active:p.active!==false,services:(p.services||[]).map(function(s){return {dir:s.dir,name:s.name};})};});
-  var dirs=S.dirs.filter(function(d){return d.cat!==SOL_DIR;});
+  var dirs=KlioBooking.groups(S.dirs.filter(d=>d.cat!==SOL_DIR).flatMap(d=>d.rows.map(name=>({dir:d.cat,name,price:d.price[name]}))));
   var version=S.meta.v||0;
-  body.innerHTML='<div style="max-width:680px"><p style="color:var(--mut);font-size:13px">Назначьте мастеру услуги из действующего прайса. Сайт и приложение используют этот список. Отключение не удаляет историю.</p><div id="spRows"></div><button class="mng-btn sm" id="spAdd">+ Добавить специалиста</button><div style="margin-top:18px"><button class="mng-btn gold" id="spSave">Сохранить список</button></div></div>';
+  body.innerHTML='<div style="max-width:680px"><p style="color:var(--mut);font-size:13px">Сначала выберите категории и услуги из действующего прайса, затем заполните карточку и нажмите «Сохранить карточку». Активный мастер появится у клиентов автоматически. Отключение не удаляет историю.</p><div id="spRows"></div><button class="mng-btn sm" id="spAdd">+ Добавить специалиста</button><div style="margin-top:18px"><button class="mng-btn gold" id="spSave">Сохранить список</button></div></div>';
   var host=document.getElementById('spRows');
   function has(p,d,n){return p.services.some(function(s){return s.dir===d&&s.name===n;});}
   function render(){
     host.innerHTML='';
     draft.forEach(function(p,i){
       var card=document.createElement('section'); card.style.cssText='border:1px solid #e4d9c8;border-radius:12px;padding:12px;margin:0 0 12px;';
-      card.innerHTML='<label class="mng-lbl">Имя специалиста</label><input class="mng-inp sp-name" maxlength="40" value="'+esc(p.name)+'" placeholder="Имя специалиста"><label style="display:block;margin:10px 0"><input type="checkbox" class="sp-active" '+(p.active?'checked':'')+'> Принимает клиентов</label><div class="sp-cats"></div>'+(!p.id&&!S.meta.specialists.includes(p.name)?'<button class="mng-btn sm sp-remove">Убрать новую карточку</button>':'');
+      card.innerHTML='<label class="mng-lbl">Имя специалиста</label><input class="mng-inp sp-name" maxlength="40" value="'+esc(p.name)+'" placeholder="Имя специалиста"><label style="display:block;margin:10px 0"><input type="checkbox" class="sp-active" '+(p.active?'checked':'')+'> Принимает клиентов</label><h3 style="margin-top:16px">Категории и услуги</h3><p class="sp-assignment-note" style="font-size:13px;color:var(--mut)"></p><div class="sp-cats"></div>'+(!p.id&&!S.meta.specialists.includes(p.name)?'<button class="mng-btn sm sp-remove">Убрать новую карточку</button>':'');
       KlioPhoto.editor(card,p,S.token,()=>document.getElementById('spSave')?.click());
       card.querySelector('.sp-name').oninput=function(){p.name=this.value;};
       card.querySelector('.sp-active').onchange=function(){p.active=this.checked;};
       var remove=card.querySelector('.sp-remove'); if(remove)remove.onclick=function(){draft.splice(i,1);render();};
+      function assignmentNote(){card.querySelector('.sp-assignment-note').textContent=p.services.length?'Назначено услуг: '+p.services.length:'Выберите хотя бы одну услугу или категорию, чтобы мастер появился у клиентов.';}
       dirs.forEach(function(d){
         var detail=document.createElement('details');detail.style.cssText='padding:8px 0;border-top:1px solid #eee;';
-        var count=d.rows.filter(function(n){return has(p,d.cat,n);}).length;
-        detail.innerHTML='<summary style="cursor:pointer">'+esc(d.cat)+' <span style="color:var(--mut)" class="sp-count">'+count+'/'+d.rows.length+'</span></summary><label style="display:block;padding:8px 0"><input type="checkbox" class="sp-all"> Все услуги направления</label><div class="sp-services"></div>';
+        var count=d.services.filter(s=>has(p,s.dir,s.name)).length;
+        detail.innerHTML='<summary style="cursor:pointer">'+esc(d.cat)+' <span style="color:var(--mut)" class="sp-count">'+count+'/'+d.services.length+'</span></summary><label style="display:block;padding:8px 0"><input type="checkbox" class="sp-all"> Назначить все услуги категории</label><div class="sp-services"></div>';
         var list=detail.querySelector('.sp-services'),all=detail.querySelector('.sp-all');
-        function update(){var c=d.rows.filter(function(n){return has(p,d.cat,n);}).length;all.checked=c===d.rows.length&&c>0;all.indeterminate=c>0&&c<d.rows.length;detail.querySelector('.sp-count').textContent=c+'/'+d.rows.length;}
-        d.rows.forEach(function(n){
+        function update(){var c=d.services.filter(s=>has(p,s.dir,s.name)).length;all.checked=c===d.services.length&&c>0;all.indeterminate=c>0&&c<d.services.length;detail.querySelector('.sp-count').textContent=c+'/'+d.services.length;Array.from(list.querySelectorAll('input')).forEach((cb,i)=>{const s=d.services[i];cb.checked=has(p,s.dir,s.name);});}
+        card.addEventListener('klio-assignment-change',update);
+        d.services.forEach(function(s){var n=s.name;
           var label=document.createElement('label');label.style.cssText='display:flex;gap:8px;align-items:flex-start;padding:5px 0;font-size:13px;';
-          var cb=document.createElement('input');cb.type='checkbox';cb.checked=has(p,d.cat,n);
-          label.appendChild(cb);label.appendChild(document.createTextNode(n+(d.price[n]!=null?' · '+rub(d.price[n]):'')));list.appendChild(label);
-          cb.onchange=function(){p.services=p.services.filter(function(s){return !(s.dir===d.cat&&s.name===n);});if(cb.checked)p.services.push({dir:d.cat,name:n});update();};
+          var cb=document.createElement('input');cb.type='checkbox';cb.checked=has(p,s.dir,n);
+          label.appendChild(cb);label.appendChild(document.createTextNode(n+(s.price!=null?' · '+rub(s.price):'')));list.appendChild(label);
+          cb.onchange=function(){p.services=p.services.filter(x=>!(x.dir===s.dir&&x.name===n));if(cb.checked)p.services.push({dir:s.dir,name:n});card.dispatchEvent(new Event('klio-assignment-change'));assignmentNote();};
         });
-        all.onchange=function(){var on=all.checked;p.services=p.services.filter(function(s){return s.dir!==d.cat;});if(on)d.rows.forEach(function(n){p.services.push({dir:d.cat,name:n});});Array.prototype.forEach.call(list.querySelectorAll('input'),function(c){c.checked=on;});update();};update();card.querySelector('.sp-cats').appendChild(detail);
-      });host.appendChild(card);
+        all.onchange=function(){var on=all.checked;p.services=p.services.filter(x=>!d.services.some(s=>s.dir===x.dir&&s.name===x.name));if(on)d.services.forEach(s=>p.services.push({dir:s.dir,name:s.name}));card.dispatchEvent(new Event('klio-assignment-change'));assignmentNote();};update();card.querySelector('.sp-cats').appendChild(detail);
+      });assignmentNote();host.appendChild(card);
     });
   }
   render();
@@ -2493,7 +2495,7 @@ function renderSpecs(){
     if(this.disabled)return;
     if(host.querySelector('[data-upload-busy="1"]')){toast('Дождитесь обработки фотографии');return;}
     for(const input of host.querySelectorAll('.staff-editor [name=since]'))if(!input.reportValidity())return;
-    if(draft.some(function(p){return !p.name.trim()||(p.active&&!p.legacy&&!p.services.length);})){toast('Укажите имя и услуги каждого активного специалиста');return;}
+    if(draft.some(p=>!p.name.trim()||(p.active&&!p.legacy&&!p.services.length))){const i=draft.findIndex(p=>!p.name.trim()||(p.active&&!p.legacy&&!p.services.length));const row=host.children[i];row.querySelector('.sp-assignment-note').style.color='#932b39';row.querySelector('.sp-assignment-note').textContent='Не сохранено: укажите имя и назначьте услуги или отключите приём.';row.scrollIntoView({block:'center',behavior:'smooth'});toast('Укажите имя и услуги каждого активного специалиста');return;}
     var btn=this;btn.disabled=true;
     api(null,{action:'save_meta',meta_v:version,master_profiles:draft.map(({id,name,active,services})=>({id,name,active,services}))}).then(async function(j){
       setMasterMeta(j.meta);version=S.meta.v;

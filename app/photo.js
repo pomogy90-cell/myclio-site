@@ -57,7 +57,7 @@ const KlioPhoto=(()=>{
     const url=URL.createObjectURL(file);try{const im=new Image();im.src=url;await im.decode();const scale=Math.min(1,longSide/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(im.width*scale));c.height=Math.max(1,Math.round(im.height*scale));const ctx=c.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(im,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.83);}finally{URL.revokeObjectURL(url);}
   }
   async function editor(host,p,token,saveAll){
-    const box=document.createElement('div');box.className='staff-editor';host.querySelector('.sp-cats').before(box);
+    const box=document.createElement('div');box.className='staff-editor';host.querySelector('.sp-cats').after(box);
     let data=p._card;
     try{if(!data)data=p.id?await access(p.id,null,token):fresh('');}catch{box.textContent='Не удалось загрузить карточку. ';const retry=document.createElement('button');retry.textContent='Повторить';box.append(retry);retry.onclick=()=>{box.remove();editor(host,p,token,saveAll);};return;}
     data=structuredClone(data);p._card=data;
@@ -75,5 +75,5 @@ const KlioPhoto=(()=>{
     save.onclick=async()=>{if(!box.querySelector('[name=since]').reportValidity())return;if(saveAll){saveAll();return;}if(!p.id){status('Материалы подготовлены. Для нового сотрудника выберите услуги и нажмите «Сохранить список».');return;}
       save.disabled=true;try{const result=await access(p.id,data,token);data.version=result.version;p.cardDirty=false;status('Карточка сохранена.');}catch(e){status(e.message);}finally{save.disabled=false;}};
   }
-  return {image,card,editor,roster,access,bindPreview};
+  return {image,card,editor,roster,access,bindPreview,invalidate:()=>cache.clear()};
 })();

@@ -478,7 +478,7 @@ var _vt1 = document.getElementById('verToggle'); if (_vt1) _vt1.onclick = functi
 var _vt2 = document.getElementById('verToggle2');
 if (_vt2) _vt2.onclick = function(){ setVer(cycleVer()); }; </script>
 
-<script src="/booking-catalog.js?v=1"></script>
+<link rel="stylesheet" href="/app/profile.css?v=masterflow2"><script src="/app/photo.js?v=masterflow2"></script><script src="/booking-catalog.js?v=masterflow2"></script>
 <script>
 /* ================= ДИНАМИКА (по механике сайта-образца) ================= */
 document.body.classList.add('js');
@@ -836,6 +836,7 @@ function siteBooking(p){
 }
 var bookingPaint=['zapis','bk','ct'].map(function(p){return KlioBooking.bind(document.getElementById(p+'Service'),document.getElementById(p+'Detail'),document.getElementById(p+'Master'));});
 function refreshSiteMasters(){KlioBooking.refresh().then(function(){bookingPaint.forEach(function(fn){fn();});});}
+setInterval(function(){if(!document.hidden)refreshSiteMasters();},15000);
 refreshSiteMasters();
 window.addEventListener('hashchange',refreshSiteMasters);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshSiteMasters();});

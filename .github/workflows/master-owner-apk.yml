@@ -56,19 +56,6 @@ jobs:
             (cd native-source && python3 android/manage-preview/prepare.py && python3 android/push-common/owner-patch.py)
             PROJECT=native-source/android/manage-preview/project
             PACKAGE=com.klio.salon.manage.ownerpreview
-            python3 - <<'PY'
-            from pathlib import Path
-            p=Path('native-source/android/manage-preview/project/app/src/main/java/com/klio/salon/manage/MainActivity.java')
-            s=p.read_text()
-            anchor='        if (p==null || !"GET".equals(method)) return null;'
-            assert s.count(anchor)==1
-            s=s.replace(anchor,anchor+'\n        if (p.equals("/app/manage.html") || p.startsWith("/manage/") || p.equals("/booking-catalog.js") || p.equals("/app/photo.js") || p.equals("/app/profile.css")) return null;')
-            p.write_text(s)
-            p=Path('native-source/android/manage-preview/project/app/build.gradle')
-            s=p.read_text()
-            assert s.count('versionCode 19')==1
-            p.write_text(s.replace('versionCode 19','versionCode 20').replace('2.5-v18-push-calls','2.6-v18-specialists'))
-            PY
           else
             PROJECT=native-source/android/klio-employee-preview
             PACKAGE=com.klio.salon.employee.preview
@@ -77,6 +64,19 @@ jobs:
               cp img/klio-logo-200.jpg "$PROJECT/app/src/main/res/drawable/ic_launcher.jpg"
             fi
           fi
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('native-source/android/manage-preview/project/app/src/main/java/com/klio/salon/manage/MainActivity.java')
+          s=p.read_text()
+          anchor='        if (p==null || !"GET".equals(method)) return null;'
+          assert s.count(anchor)==1
+          s=s.replace(anchor,anchor+'\n        if (p.equals("/app/manage.html") || p.startsWith("/manage/") || p.equals("/booking-catalog.js") || p.equals("/app/photo.js") || p.equals("/app/profile.css")) return null;')
+          p.write_text(s)
+          p=Path('native-source/android/manage-preview/project/app/build.gradle')
+          s=p.read_text()
+          assert s.count('versionCode 19')==1
+          p.write_text(s.replace('versionCode 19','versionCode 20').replace('2.5-v18-push-calls','2.6-v18-specialists'))
+          PY
           cp android/stage9-push/KlioPushService.java native-source/android/push-common/KlioPushService.java
           python3 scripts/firebase-client-resources.py "$ROLE" "$PROJECT" "$PACKAGE"
           # Native helper installs Java sources; resource generation above is authoritative.

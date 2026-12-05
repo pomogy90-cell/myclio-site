@@ -337,7 +337,7 @@ function poll(){
       updateBadges();
     }
     (j.items || []).forEach(function(ev){
-      if (ev.type === 'cash_payout' || ev.type === 'cash_opening') { /* операции кассы других пользователей */
+      if (['cash_payout','cash_opening','cash_deposit','cash_edit','cash_cancel'].indexOf(ev.type)>=0) { /* операции кассы других пользователей */
         if (ev.user !== S.name) toast((ev.type === 'cash_payout' ? '💸' : '🏦') + ' <b>' + esc(ev.title || 'Касса') + '</b><br><small>' + esc(ev.info || '') + (ev.user ? ' · ' + esc(ev.user) : '') + '</small>');
         return;
       }
@@ -1260,9 +1260,10 @@ function openCard(bid, soft, prefill){
     '</div>' +
     '<label class="mng-lbl">Вознаграждение специалисту, ₽</label>' +
     '<input class="mng-inp" id="mcReward" type="number" min="0" step="100" value="' + (it.reward!=null?it.reward:'') + '" placeholder="Ещё не рассчитаны">' +
-    '<label class="mng-lbl" for="mcRewardPay">Способ выплаты специалисту</label>' +
-    '<select class="mng-sel" id="mcRewardPay"><option value="">' + (rewardPayKey(it)==='unknown'?'Способ не указан (история)':'Выберите способ выплаты') + '</option>' +
-      ['cash','transfer'].map(function(m){return '<option value="' + m + '"' + (it.reward_pay===m?' selected':'') + '>' + REWARD_PAY_RU[m] + '</option>';}).join('') + '</select>' +
+    '<label class="mng-lbl">Способ выплаты специалисту</label>' +
+    '<div class="mng-radio" id="mcRewardPay" style="grid-template-columns:repeat(2,minmax(0,1fr))">' +
+      ['cash','transfer'].map(function(m){return '<label><input type="radio" name="mcRewardPay" value="' + m + '"' + (it.reward_pay===m?' checked':'') + '><span>' + REWARD_PAY_RU[m] + '</span></label>';}).join('') + '</div>' +
+    (rewardPayKey(it)==='unknown'?'<div class="mc-note">Способ не указан (история)</div>':'') +
     '<label class="mng-check' + (it.reward===0?'':' off') + '" id="mcNoRewW" style="margin-top:8px"><input type="checkbox" id="mcNoRew"' + (it.reward===0?' checked':'') + '><span>Без оплаты специалисту</span></label>' +
     '<hr class="mng-hr">' +
     '<div style="display:flex;justify-content:space-between;align-items:baseline"><span style="color:var(--mut)">Остаток салона</span><span class="mng-rest" id="mcRest">' + rub(rest) + '</span></div>' +
@@ -1381,7 +1382,8 @@ function openCard(bid, soft, prefill){
     var a = parseInt($('mcAmount').value, 10); if (isNaN(a)) a = 0;
     var r = parseInt($('mcReward').value, 10); if (isNaN(r)) r = 0;
     $('mcRest').textContent = rub(a - r);
-    $('mcRewardPay').disabled = r <= 0 || $('mcNoRew').checked;
+    Array.prototype.forEach.call($('mcRewardPay').querySelectorAll('input'),function(el){el.disabled=r<=0 || $('mcNoRew').checked;});
+    $('mcRewardPay').style.opacity=(r<=0 || $('mcNoRew').checked)?'.5':'';
   }
   $('mcAmount').oninput = updRest; $('mcReward').oninput = updRest;
   /* тумблер «Без оплаты специалисту» */
@@ -1442,7 +1444,7 @@ function openCard(bid, soft, prefill){
       amount: $('mcAmount').value === '' ? null : Math.max(0, parseInt($('mcAmount').value, 10) || 0),
       pay: payEl ? payEl.value : null,
       reward: $('mcNoRew').checked ? 0 : ($('mcReward').value === '' ? null : Math.max(0, parseInt($('mcReward').value, 10) || 0)),
-      reward_pay: $('mcRewardPay').disabled ? null : ($('mcRewardPay').value || null),
+      reward_pay: (function(){var e=ovl.querySelector('input[name="mcRewardPay"]:checked');return e&&!e.disabled?e.value:null;})(),
       expected_v: isNew ? undefined : (it.v || 0),
       save_op: saveOp || undefined,
       state: it.state || ''
@@ -1605,23 +1607,21 @@ function cashHtml(r){
         '<div class="mc-r1"><b>Выплата специалисту наличными</b><span class="mc-cat cost">Вознаграждение</span><span class="mc-amt">−' + rub(h.amount||0) + '</span></div>' +
         '<div class="mc-r2">Заявка №' + esc(String(h.bid||'').replace(/^b/i,'')) + ' · ' + esc(h.spec||'—') + ' · ' + esc(h.svc||'—') + '</div><div class="mc-r3">' + dt + '</div></div>';
     }
-    if (h.kind === 'deposit') {
-      return '<div class="mc-row">' +
-        '<div class="mc-r1"><b>Ручное внесение</b>' +
-          '<span class="mc-cat in">Внесение</span>' +
-          '<span class="mc-amt pos">+' + rub(h.amount || 0) + '</span></div>' +
-        '<div class="mc-r2">Источник: <b>' + esc(h.source || '—') + '</b>' + (h.comment ? ' · ' + esc(h.comment) : '') + '</div>' +
-        '<div class="mc-r3">' + dt + ' · зарегистрировал(а): ' + esc(h.by || '—') + '</div>' +
-      '</div>';
+    if (h.id && (h.kind==='deposit' || h.kind==='payout')) {
+      var dep=h.kind==='deposit', profit=h.cat==='profit', changes=h.changes||[], last=changes[changes.length-1];
+      var original=h.original||h;
+      var title=dep?'Ручное внесение':profit?'Прибыль':(h.article||'Прочие расходы');
+      var amount=h.cancelled?(last&&last.before?last.before.amount:original.amount):h.amount;
+      return '<div class="mc-row mc-link" data-cash-id="'+esc(h.id)+'" role="button" tabindex="0" title="Открыть операцию">'+
+        '<div class="mc-r1"><b>'+esc(title)+'</b><span class="mc-cat '+(dep?'in':profit?'profit':'cost')+'">'+(h.cancelled?'Отменена':last?'Изменена':dep?'Внесение':profit?'Прибыль':'Затраты')+'</span>'+
+        '<span class="mc-amt '+(dep?'pos':'')+'"'+(h.cancelled?' style="text-decoration:line-through;opacity:.65"':'')+'>'+(dep?'+':'−')+rub(amount||0)+'</span></div>'+
+        '<div class="mc-r2">'+(dep?'Источник: <b>'+esc(h.source||'—')+'</b>':profit?'Изъятие собственником':'Получатель: <b>'+esc(h.receiver||'—')+'</b>')+(h.comment?' · '+esc(h.comment):'')+'</div>'+
+        '<div class="mc-r3">'+dt+' · зарегистрировал(а): '+esc(h.by||'—')+'</div>'+
+        (last?'<div class="mc-r2"><b>'+ (h.cancelled?'Отменено':'Изменено') +': '+esc(evDT(last.t))+' · '+esc(last.by||'—')+'</b></div>':'')+
+        '<div class="mc-r3">Открыть операцию и историю →</div></div>';
     }
-    var isP = (h.cat || 'cost') === 'profit';
-    return '<div class="mc-row">' +
-      '<div class="mc-r1"><b>' + esc(isP ? 'Прибыль' : (h.article || 'Прочие расходы')) + '</b>' +
-        '<span class="mc-cat ' + (isP ? 'profit' : 'cost') + '">' + (isP ? 'Прибыль' : 'Затраты') + '</span>' +
-        '<span class="mc-amt">−' + rub(h.amount || 0) + '</span></div>' +
-      '<div class="mc-r2">' + (isP ? 'Изъятие собственником' : 'Получатель: <b>' + esc(h.receiver || '—') + '</b>') + (h.comment ? ' · ' + esc(h.comment) : '') + '</div>' +
-      '<div class="mc-r3">' + dt + ' · зарегистрировал(а): ' + esc(h.by || '—') + '</div>' +
-    '</div>';
+    var isP=(h.cat||'cost')==='profit';
+    return '<div class="mc-row"><div class="mc-r1"><b>'+esc(h.kind==='deposit'?'Ручное внесение':isP?'Прибыль':h.article||'Прочие расходы')+'</b><span class="mc-amt">'+rub(h.amount||0)+'</span></div><div class="mc-r3">'+dt+'</div></div>';
   }).join('') : '<div class="mc-empty">' + ({all:'За выбранный период операций по кассе не было.', receipt:'Автоматических поступлений за выбранный период нет.', deposit:'Ручных внесений за выбранный период нет.', cost:'Затрат за выбранный период нет.', profit:'Изъятий прибыли за выбранный период нет.'}[flt] || 'За выбранный период операций по кассе не было.') + '</div>';
 
   var right =
@@ -1643,6 +1643,57 @@ function cashHtml(r){
   return '<div class="mng-cash"><div class="mng-cash-t">' + IC.cash + '<span>Касса</span></div>' +
     '<div class="mng-cash-g">' + left + right + '</div></div>';
 }
+
+function openCashOperation(id){
+  var h=(S.cash && S.cash.history || []).filter(function(x){return x.id===id;})[0];
+  if(!h){toast('Операция не найдена. Обновите кассу.');return;}
+  var dep=h.kind==='deposit', old=document.getElementById('mngOvl'); if(old)old.remove();
+  var ovl=document.createElement('div');ovl.className='mng-ovl';ovl.id='mngOvl';
+  var changes=h.changes||[], orig=h.original||h;
+  function snapshot(x){
+    return '<div class="mc-r2">Сумма: <b>'+rub(x.amount||0)+'</b> · '+(x.cancelled?'Отменена':'Действует')+'</div>'+
+      '<div class="mc-r2">'+(dep?'Источник: '+esc(x.source||'—'):'Категория: '+(x.cat==='profit'?'Прибыль':'Затраты')+' · '+esc(x.article||'—')+' · Получатель: '+esc(x.receiver||'—'))+'</div>'+
+      '<div class="mc-r2">Комментарий: '+esc(x.comment||'—')+'</div>';
+  }
+  ovl.innerHTML='<div class="mng-card"><div class="mng-grip"></div><button class="mng-x" id="cxClose">✕</button>'+
+    '<h2>'+(dep?'Внесение в кассу':'Изъятие кассы')+'</h2><div class="who">'+esc(id)+' · '+esc(evDT(h.t))+' · '+esc(h.by||'—')+'</div>'+
+    (h.cancelled?'<div class="mng-err" style="display:block">Операция отменена</div>':'')+
+    '<hr class="mng-hr"><div class="mng-lbl">Первоначальная операция</div>'+snapshot(orig)+
+    '<hr class="mng-hr"><div class="mng-lbl">История корректировок</div>'+
+    (changes.length?changes.map(function(c){return '<div class="mc-row"><b>'+ (c.action==='cash_cancel'?'Отменена':'Скорректирована')+'</b><div class="mc-r3">'+esc(evDT(c.t))+' · '+esc(c.by||'—')+'</div><div class="mc-r2">До:</div>'+snapshot(c.before)+'<div class="mc-r2">После:</div>'+snapshot(c.after)+'<div class="mc-r2"><b>Изменение кассы: '+(c.delta>0?'+':'')+rub(c.delta||0)+'</b></div>'+(c.reason?'<div class="mc-r2">Причина: '+esc(c.reason)+'</div>':'')+'</div>';}).join(''):'<div class="mc-r2">Изменений пока нет</div>')+
+    (h.cancelled?'':'<hr class="mng-hr"><div class="mng-lbl">Редактирование текущих данных</div><label class="mng-lbl">Сумма, ₽</label><input class="mng-inp" id="cxSum" type="number" min="1" step="1" value="'+esc(String(h.amount))+'">'+
+      (dep?'<label class="mng-lbl">Источник</label><input class="mng-inp" id="cxSource" value="'+esc(h.source||'')+'">':
+      '<label class="mng-lbl">Категория</label><select class="mng-sel" id="cxCat"><option value="cost"'+(h.cat!=='profit'?' selected':'')+'>Затраты</option><option value="profit"'+(h.cat==='profit'?' selected':'')+'>Прибыль</option></select>'+
+      '<div id="cxCost"><label class="mng-lbl">Статья расходов</label><select class="mng-sel" id="cxArticle">'+CASH_ARTS.map(function(a){return '<option'+(a===h.article?' selected':'')+'>'+esc(a)+'</option>';}).join('')+'</select><label class="mng-lbl">Получатель</label><input class="mng-inp" id="cxReceiver" value="'+esc(h.receiver||'')+'"></div>')+
+      '<label class="mng-lbl">Комментарий</label><input class="mng-inp" id="cxComment" value="'+esc(h.comment||'')+'"><label class="mng-lbl">Причина изменения / отмены (необязательно)</label><input class="mng-inp" id="cxReason" placeholder="Причина">'+
+      '<div class="mc-after">Остаток после изменения: <b id="cxAfter"></b></div><div id="cxErr" class="mng-err" style="display:none"></div>'+
+      '<div class="mng-actions"><button class="mng-btn" id="cxCancel" style="color:var(--red)">Отменить операцию</button><button class="mng-btn gold" id="cxSave" style="flex:1">Сохранить</button></div>')+'</div>';
+  root.appendChild(ovl);
+  function el(x){return document.getElementById(x);}
+  el('cxClose').onclick=function(){ovl.remove();};ovl.onclick=function(e){if(e.target===ovl)ovl.remove();};
+  if(h.cancelled)return;
+  var sign=dep?1:-1;
+  function preview(){var value=Number(el('cxSum').value)||0;el('cxAfter').textContent=rub(((S.cash||{}).balance||0)+sign*(value-h.amount));}
+  el('cxSum').oninput=preview; preview();
+  if(!dep){function cat(){el('cxCost').style.display=el('cxCat').value==='cost'?'':'none';}el('cxCat').onchange=cat;cat();}
+  var pending=false, op='cx-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,12);
+  function send(action){
+    if(pending)return;
+    var data={action:action,id:id,expected_revision:h.revision||0,op:op,reason:el('cxReason').value.trim()};
+    if(action==='cash_edit'){
+      data.amount=Number(el('cxSum').value);data.comment=el('cxComment').value.trim();
+      if(dep)data.source=el('cxSource').value.trim();else{data.cat=el('cxCat').value;data.article=el('cxArticle').value;data.receiver=el('cxReceiver').value.trim();}
+    }
+    pending=true;el('cxSave').disabled=true;el('cxCancel').disabled=true;el('cxErr').style.display='none';
+    api(null,data).then(function(j){
+      if(j.cash){S.cash=j.cash;S.cashStamp=cashStamp(j.cash);}
+      ovl.remove();if(S.view==='bal')renderBal();toast(action==='cash_cancel'?'Операция отменена':'Операция изменена');
+    }).catch(function(e){pending=false;el('cxSave').disabled=false;el('cxCancel').disabled=false;el('cxErr').style.display='block';el('cxErr').textContent=e.msg||'Не удалось сохранить.';});
+  }
+  el('cxSave').onclick=function(){askYes('Сохранить корректировку','Изменение будет отражено в кассе и истории.','Сохранить',function(){send('cash_edit');});};
+  el('cxCancel').onclick=function(){askYes('Отмена операции','Отменить операцию '+rub(h.amount)+'? Исходные данные и история сохранятся.','Отменить операцию',function(){send('cash_cancel');});};
+}
+
 function bindCash(body){
   var outBtn = document.getElementById('cashOut');
   if (outBtn) outBtn.onclick = openCashOut;
@@ -1651,6 +1702,10 @@ function bindCash(body){
   /* автопоступление кликабельно — открывает карточку записи */
   Array.prototype.forEach.call(body.querySelectorAll('.mc-row[data-bid]'), function(rw){
     rw.onclick = function(){ if (rw.dataset.bid && S.items[rw.dataset.bid]) openCard(rw.dataset.bid); };
+  });
+  Array.prototype.forEach.call(body.querySelectorAll('[data-cash-id]'),function(el){
+    function open(){openCashOperation(el.dataset.cashId);}
+    el.onclick=open; el.onkeydown=function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();open();}};
   });
   Array.prototype.forEach.call(body.querySelectorAll('[data-cflt]'), function(b){
     b.onclick = function(){ S.cashFlt = b.dataset.cflt; renderBal(); };
@@ -2125,6 +2180,8 @@ var EV_META = {
   cash_opening:  {i:'🏦', c:'green',  ru:'Касса: начальный остаток'},
   cash_payout:   {i:'💸', c:'orange', ru:'Касса: изъятие наличных'},
   cash_deposit:  {i:'💵', c:'green',  ru:'Касса: ручное внесение'},
+  cash_edit: {i:'✏️',c:'orange',ru:'Касса: корректировка операции'},
+  cash_cancel: {i:'🚫',c:'red',ru:'Касса: отмена операции'},
   update:        {i:'🔄', c:'blue',   ru:'Обновление из DIKIDI'},
   gcal_conflict: {i:'⚡', c:'red',    ru:'Конфликт расписания (DIKIDI)'},
   gcal_notice:   {i:'📌', c:'amber',  ru:'Требует проверки (DIKIDI)'}
@@ -2323,7 +2380,7 @@ var NF_TABS = [
 var NF_GROUPS = {
   book: ['create','edit','reschedule','service_change','spec_change','cancel','noshow','return','done','complete','delete'],
   lead: ['lead_new','lead_done','lead_delete'],
-  pay:  ['pay_new','pay_change','paymethod','reward_new','reward_change','reward_method','cash_opening','cash_payout'],
+  pay:  ['pay_new','pay_change','paymethod','reward_new','reward_change','reward_method','cash_opening','cash_payout','cash_deposit','cash_edit','cash_cancel'],
   sys:  []
 };
 if (!S.nfTab) S.nfTab = '';

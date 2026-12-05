@@ -247,7 +247,7 @@ function klio_reward_check_cash($before,$after){
     if (empty($cash['opening_set'])) return;
     $old=cash_public($cash,$before)['balance'];
     $new=cash_public($cash,$after)['balance'];
-    if ($new<0 && $new<$old) out(['ok'=>false,'err'=>'Недостаточно наличных в кассе для этой операции.'],409);
+    if ($new<0 && $new<$old) out(['ok'=>false,'err'=>'Недостаточно наличных в кассе. Выберите «Перевод (СБП)» в способе выплаты специалисту.'],409);
 }
 
 if ($action === 'whoami') out(['ok'=>true, 'name'=>$me['name']]);

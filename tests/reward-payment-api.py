@@ -3,7 +3,7 @@ import json, pathlib, shutil, subprocess, tempfile, time, socket, urllib.request
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory(prefix="klio-api-test-") as temp:
  p=pathlib.Path(temp); api=p/"api"; api.mkdir(); d=api/"data"; d.mkdir()
- for f in ("manage.php","reward-payment.php","fcm-push.php"):
+ for f in ("manage.php","reward-payment.php","cash-corrections.php","fcm-push.php"):
   shutil.copyfile(ROOT/"api"/f,api/f)
  def wr(n,o): (d/n).write_text(json.dumps(o))
  def rd(n): return json.loads((d/n).read_text())
@@ -89,6 +89,51 @@ with tempfile.TemporaryDirectory(prefix="klio-api-test-") as temp:
   check(j["cash"]["balance"],base,"rollback preserves explicit calculations")
   flag.unlink()
   check(balance(),base,"reactivation preserves cash")
+  # Manual expenses and deposits: corrections and cancellations, unchanged original date.
+  def row(j,id): return next(x for x in j["cash"]["history"] if x.get("id")==id)
+  def change(id,rev,action="cash_edit",**kw):
+   body={"action":action,"id":id,"expected_revision":rev,"op":"manual-change-"+id+"-"+str(rev)}
+   body.update(kw); return request(body)
+  code,j=request({"action":"cash_deposit","amount":1000,"source":"Test source","comment":"Original","op":"manual-deposit-1"})
+  check(code,200,"deposit create");base+=1000;check(j["cash"]["balance"],base,"deposit balance")
+  d1=row(j,"d1"); t0=d1["t"]
+  code,j=request({"action":"cash_payout","amount":1000,"cat":"cost","article":"Офисные расходы","receiver":"Test receiver","comment":"Original","op":"manual-payout-1"})
+  check(code,200,"expense create");base-=1000;check(j["cash"]["balance"],base,"expense balance")
+  p1=row(j,"p1");pt=p1["t"]
+  code,j=change("p1",0,amount=800,cat="cost",article="Офисные расходы",receiver="Test receiver",comment="Edited",reason="Correction")
+  check(code,200,"expense edit");base+=200;check(j["cash"]["balance"],base,"expense refund delta")
+  q=row(j,"p1");check(q["amount"],800,"updated amount");check(q["t"],pt,"original timestamp");check(q["original"]["amount"],1000,"original preserved");check(q["changes"][0]["by"],"Synthetic test","actor stored");check(q["changes"][0]["delta"],200,"delta stored")
+  code,j=change("p1",0,amount=800,cat="cost",article="Офисные расходы",receiver="Test receiver",comment="Edited")
+  check(code,200,"edit retry");check(j["cash"]["balance"],base,"retry no double count");check(len(row(j,"p1")["changes"]),1,"retry no duplicate audit")
+  check(change("p1",0,op="manual-stale-expense",amount=800,cat="cost",article="Офисные расходы",receiver="Test")[0],409,"stale edit rejected")
+  code,j=change("p1",1,amount=1500,cat="cost",article="Офисные расходы",receiver="Test receiver",comment="Second")
+  check(code,200,"expense increase");base-=700;check(j["cash"]["balance"],base,"expense increase delta")
+  code,j=change("p1",2,action="cash_cancel",reason="Cancelled")
+  check(code,200,"expense cancellation");base+=1500;check(j["cash"]["balance"],base,"expense cancellation delta")
+  q=row(j,"p1");check(q["cancelled"],True,"cancelled visible");check(q["amount"],0,"effective zero");check(q["original"]["amount"],1000,"original survives cancel");check(len(q["changes"]),3,"complete change chain");check(q["changes"][-1]["before"]["amount"],1500,"previous amount retained")
+  code,j=change("p1",2,action="cash_cancel");check(code,200,"cancel retry");check(j["cash"]["balance"],base,"cancel not repeated")
+  check(change("p1",3,action="cash_cancel")[0],409,"already cancelled")
+  code,j=change("d1",0,amount=1500,source="Updated source",comment="Updated")
+  check(code,200,"deposit edit");base+=500;check(j["cash"]["balance"],base,"deposit edit delta");check(row(j,"d1")["t"],t0,"deposit original date")
+  code,j=change("d1",1,action="cash_cancel");check(code,200,"deposit cancellation");base-=1500;check(j["cash"]["balance"],base,"deposit cancellation delta")
+  check(row(j,"d1")["original"]["amount"],1000,"deposit original preserved")
+  code,j=request({"action":"cash_deposit","amount":1000,"source":"Test","op":"manual-deposit-2"});check(code,200,"second deposit");base+=1000
+  code,j=request({"action":"cash_payout","amount":base,"cat":"profit","op":"manual-profit-1"});check(code,200,"spend all cash");base=0
+  snapshot=rd("manage-cash.json")
+  check(change("d2",0,action="cash_cancel")[0],409,"insufficient cash prevents deposit reversal")
+  check(rd("manage-cash.json"),snapshot,"denied reversal leaves cash data intact")
+  check(change("p2",0,amount=100000000,cat="profit")[0],409,"insufficient cash prevents expense increase")
+  check(balance(),0,"balance remains zero")
+  code,j=change("p2",0,action="cash_cancel");check(code,200,"profit cancellation");check(j["cash"]["balance"],snapshot["payouts"][-1]["amount"],"profit restored")
+  events=[json.loads(l) for l in (d/"manage-history.jsonl").read_text().splitlines()]
+  p1events=[e for e in events if e["oid"]=="p1"]
+  check([e["type"] for e in p1events],["cash_payout","cash_edit","cash_edit","cash_cancel"],"append-only global event chain")
+  check(p1events[-1]["user"],"Synthetic test","global cancellation actor")
+  check(p1events[-1]["cash_delta"],1500,"global cancellation delta")
+  check(p1events[-1]["del"],1,"cancel marked in history")
+  check(len([e for e in events if e["oid"]=="d1"]),3,"deposit history chain")
+  # Legacy release sums amount without knowing cancellation metadata.
+  c=rd("manage-cash.json"); check(sum(x["amount"] for x in c["payouts"]),0,"rollback payout compatibility");check(sum(x["amount"] for x in c["deposits"]),1000,"rollback deposit compatibility")
   print("API TESTS PASSED",count,flush=True)
  finally:
   proc.terminate();proc.wait(timeout=5);log.close()

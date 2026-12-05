@@ -18,7 +18,11 @@ function klio_reward_resolve($old, $body, $reward, $now, $enabled = true){
     $method = in_array($raw, ['cash','transfer'], true) ? $raw : null;
     if ($method === null && ($old['reward'] ?? null) === $reward && ($old['id'] ?? '') !== '')
         return ['method'=>$previous,'at'=>$previous ? ($old['reward_at'] ?? null) : null];
-    if ($method === null && !$enabled && $previous === null) return ['method'=>null,'at'=>null];
+    if ($method === null && !$enabled) {
+        /* Old UI can continue editing: never invent a method for historical records,
+           and retain the explicitly recorded method on post-upgrade records. */
+        return ['method'=>$previous,'at'=>$previous ? ($old['reward_at'] ?? $now) : null];
+    }
     if ($method === null) return ['err'=>'Укажите способ выплаты специалисту: наличные или перевод (СБП).'];
     /* Corrections keep the original calculation date; the append-only audit records the correction time. */
     return ['method'=>$method,'at'=>($previous && !empty($old['reward_at'])) ? (int)$old['reward_at'] : $now];

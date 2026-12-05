@@ -27,4 +27,13 @@ $old=$base+['reward_pay'=>'cash'];eq(klio_reward_resolve($old,['reward_pay'=>'tr
 eq(klio_reward_resolve($old,[],2000,200),['method'=>'cash','at'=>100],'repeat / legacy client');
 eq(klio_reward_resolve(null,[],2000,100,false),['method'=>null,'at'=>null],'rollback legacy mode');
 eq(klio_reward_resolve($old,[],2000,200,false),['method'=>'cash','at'=>100],'rollback preserves explicit accounting');
+eq(klio_reward_resolve($old,[],3500,200,false),['method'=>'cash','at'=>100],'rollback old UI can edit explicit reward');
+$big=$base+['pay'=>'cash','reward_pay'=>'cash'];$big['reward']=6000;
+eq(klio_cash_receipts(['items'=>[$big]],50)[1],6000,'explicit full cash payout is not capped');
+$only=$base+['pay'=>'term','reward_pay'=>'cash'];$only['amount']=0;
+eq(klio_cash_receipts(['items'=>[$only]],50)[1],2000,'cash payout independent of client amount');
+$zero=$only;$zero['reward']=0;
+eq(klio_cash_receipts(['items'=>[$zero]],50)[1],0,'zero payout has no cash effect');
+$deleted=$base+['pay'=>'cash','reward_pay'=>'cash','deleted'=>true];
+eq(klio_cash_receipts(['items'=>[$deleted]],50)[1],0,'deleted entry has no cash effect');
 echo "$n tests passed".PHP_EOL;

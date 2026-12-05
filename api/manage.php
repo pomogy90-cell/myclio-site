@@ -130,6 +130,9 @@ function cash_load(){
 }
 function cash_receipts($b, $from){ return klio_cash_receipts($b, $from); }
 function cash_public($cash, $b){
+    global $DATA;
+    /* During UI rollback, expose the same cash expenses using the old UI's payout row type. */
+    $legacyView = isset($DATA) && is_file($DATA . '/reward-payment-disabled');
     $set = !empty($cash['opening_set']);
     $in = 0; $rw = 0; $rc = []; $rr = [];
     if ($set) { [$in, $rw, $rc, $rr] = cash_receipts($b, (int)($cash['opening_at'] ?? 0)); }
@@ -144,7 +147,7 @@ function cash_public($cash, $b){
     $hist = [];
     foreach ($rc as $r) $hist[] = ['kind'=>'receipt', 't'=>$r['at'], 'amount'=>$r['net'], 'gross'=>$r['amount'],
                                    'reward'=>$r['reward'], 'bid'=>$r['bid'], 'svc'=>$r['svc'], 'spec'=>$r['spec']];
-    foreach ($rr as $r) $hist[] = ['kind'=>'reward', 't'=>$r['at'], 'amount'=>$r['amount'],
+    foreach ($rr as $r) $hist[] = ['kind'=>$legacyView ? 'payout' : 'reward', 't'=>$r['at'], 'amount'=>$r['amount'],
                                    'bid'=>$r['bid'], 'svc'=>$r['svc'], 'spec'=>$r['spec'],
                                    'cat'=>'cost', 'article'=>'Вознаграждение специалисту', 'receiver'=>$r['spec']];
     foreach (($cash['deposits'] ?? []) as $d)

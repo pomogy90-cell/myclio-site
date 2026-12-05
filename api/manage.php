@@ -29,6 +29,7 @@ $F_FCMT    = $DATA . '/fcm-token.json';       /* кеш OAuth access_token */
 $F_CASH    = $DATA . '/manage-cash.json';     /* касса: начальный остаток + журнал выдач (недоступна из веба) */
 
 require_once __DIR__ . '/reward-payment.php';
+require_once __DIR__ . '/cash-corrections.php';
 $KLIO_WRITE_LOCK = null;
 function out($arr, $code = 200){
     global $KLIO_WRITE_LOCK;
@@ -152,13 +153,13 @@ function cash_public($cash, $b){
                                    'cat'=>'cost', 'article'=>'Вознаграждение специалисту', 'receiver'=>$r['spec']];
     foreach (($cash['deposits'] ?? []) as $d)
         $hist[] = ['kind'=>'deposit', 't'=>(int)($d['t'] ?? 0), 'amount'=>(int)($d['amount'] ?? 0),
-                   'source'=>(string)($d['source'] ?? ''), 'comment'=>(string)($d['comment'] ?? ''), 'by'=>(string)($d['by'] ?? '')];
+                   'source'=>(string)($d['source'] ?? ''), 'comment'=>(string)($d['comment'] ?? ''), 'by'=>(string)($d['by'] ?? '')] + klio_cash_public_details($d);
     foreach ($cash['payouts'] as $p)
         $hist[] = ['kind'=>'payout', 't'=>(int)($p['t'] ?? 0), 'amount'=>(int)($p['amount'] ?? 0),
                    'cat'=>(string)($p['cat'] ?? 'cost'), 'article'=>(string)($p['article'] ?? ''),
-                   'receiver'=>(string)($p['receiver'] ?? ''), 'comment'=>(string)($p['comment'] ?? ''), 'by'=>(string)($p['by'] ?? '')];
+                   'receiver'=>(string)($p['receiver'] ?? ''), 'comment'=>(string)($p['comment'] ?? ''), 'by'=>(string)($p['by'] ?? '')] + klio_cash_public_details($p);
     usort($hist, function($a, $b){ return ($b['t'] ?? 0) <=> ($a['t'] ?? 0); });
-    if (count($hist) > 300) $hist = array_slice($hist, 0, 300);
+    /* Keep all manual operations accessible by their original date. */
     return ['opening_set'=>$set, 'opening'=>$opening, 'in'=>$in - $rw, 'in_full'=>$in, 'rewards'=>$rw,
             'dep'=>$dep, 'out'=>$out, 'balance'=>$opening + $in - $rw + $dep - $out, 'payouts'=>$ps, 'history'=>$hist];
 }
@@ -237,7 +238,7 @@ $me = token_check();
 if (!$me) out(['ok'=>false,'err'=>'Нужна авторизация.'], 401);
 /* Share the existing synchronization lock with DIKIDI; serialize cash and booking writes.
    A concurrent request receives a retryable conflict instead of overwriting financial data. */
-if (in_array($action, ['save','delete','cash_opening','cash_payout','cash_deposit','state'], true)) {
+if (in_array($action, ['save','delete','cash_opening','cash_payout','cash_deposit','cash_edit','cash_cancel','state'], true)) {
     $KLIO_WRITE_LOCK = fopen($DATA . '/gcal.lock', 'c+');
     if (!$KLIO_WRITE_LOCK || !flock($KLIO_WRITE_LOCK, LOCK_EX | LOCK_NB))
         out(['ok'=>false,'err'=>'Данные обновляются. Повторите действие.'], 409);
@@ -771,6 +772,49 @@ if ($action === 'cash_deposit') {
     out(['ok'=>true, 'cash'=>cash_public($cash, book_load())]);
 }
 
+/* ================= Manual cash edit / cancellation ================= */
+if ($action === 'cash_edit' || $action === 'cash_cancel') {
+    $id=(string)($body['id'] ?? '');
+    $op=(string)($body['op'] ?? '');
+    if (!preg_match('/^[pd]\d+$/D',$id) || !preg_match('/^[A-Za-z0-9_-]{12,64}$/D',$op))
+        out(['ok'=>false,'err'=>'Некорректный идентификатор операции.'],400);
+    $kind=$id[0]==='d'?'deposit':'payout';
+    $key=$kind==='deposit'?'deposits':'payouts';
+    $cash=cash_load(); $b=book_load();
+    $idx=null;
+    foreach ($cash[$key] as $i=>$row) if (($row['id'] ?? '')===$id) { $idx=$i; break; }
+    if ($idx===null) out(['ok'=>false,'err'=>'Операция не найдена.'],404);
+    $old=$cash[$key][$idx];
+    foreach (($old['changes'] ?? []) as $change) if (($change['op'] ?? '')===$op)
+        out(['ok'=>true,'dup'=>true,'cash'=>cash_public($cash,$b)]);
+    if (!isset($body['expected_revision']) || (int)$body['expected_revision']!==(int)($old['revision'] ?? 0))
+        out(['ok'=>false,'err'=>'Операция уже изменена. Откройте её заново.'],409);
+    $user=$me['name'] !== '' ? $me['name'] : '—';
+    $result=klio_cash_correct($old,$kind,$action,$body,$user,time(),cash_articles());
+    if (isset($result['err'])) out(['ok'=>false,'err'=>$result['err']],$result['code']);
+    if (!empty($result['unchanged'])) out(['ok'=>true,'cash'=>cash_public($cash,$b)]);
+    $oldBalance=cash_public($cash,$b)['balance'];
+    $cash[$key][$idx]=$result['row'];
+    $pub=cash_public($cash,$b);
+    if ($pub['balance']<0 && $pub['balance']<$oldBalance)
+        out(['ok'=>false,'err'=>'Недостаточно наличных для корректировки. Остаток кассы не изменён.'],409);
+    /* Global lock already serializes all cash writes. Atomic rename avoids truncating live JSON. */
+    $tmp=tempnam(dirname($F_CASH),'cash-correction-');
+    $json=json_encode($cash,JSON_UNESCAPED_UNICODE);
+    if ($tmp===false || $json===false || file_put_contents($tmp,$json)!==strlen($json) || !chmod($tmp,fileperms($F_CASH)&0777) || !rename($tmp,$F_CASH)) {
+        if ($tmp && is_file($tmp)) @unlink($tmp);
+        out(['ok'=>false,'err'=>'Не удалось сохранить кассу.'],500);
+    }
+    $ev=$result['event'];
+    $before=klio_cash_audit_fields($ev['before'],$kind); $after=klio_cash_audit_fields($ev['after'],$kind);
+    $after['Изменение кассы']=($ev['delta']>0?'+':'').number_format($ev['delta'],0,'',' ').' ₽';
+    $after['Причина']=$ev['reason'];
+    hist_log($action,'cash',$id,$action==='cash_cancel'?'Касса: операция отменена':'Касса: операция скорректирована',
+        ($kind==='deposit'?'Внесение':'Изъятие').' '.$id.' · '.($ev['delta']>0?'+':'').$ev['delta'].' ₽',$user,$me['src'],
+        ['fin'=>1,'del'=>$action==='cash_cancel'?1:0,'before'=>$before,'after'=>$after,'revision'=>$ev['revision'],'cash_delta'=>$ev['delta']]);
+    out(['ok'=>true,'cash'=>$pub]);
+}
+
 /* ================= DELETE: удаление записи (любого статуса, со следами в журнале) ================= */
 if ($action === 'delete') {
     $id = (string)($body['id'] ?? '');
@@ -823,7 +867,7 @@ if ($action === 'history') {
     $limit  = min(500, max(20, (int)($_GET['limit'] ?? 200)));
 
     $typesNew = ['create','lead_new'];
-    $typesDel = ['delete','lead_delete'];
+    $typesDel = ['delete','lead_delete','cash_cancel'];
 
     $rows = [];
     if (file_exists($F_HIST)) {

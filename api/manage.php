@@ -28,7 +28,13 @@ $F_FCM     = $DATA . '/fcm.json';             /* service account Firebase (не�
 $F_FCMT    = $DATA . '/fcm-token.json';       /* кеш OAuth access_token */
 $F_CASH    = $DATA . '/manage-cash.json';     /* касса: начальный остаток + журнал выдач (недоступна из веба) */
 
-function out($arr, $code = 200){ http_response_code($code); echo json_encode($arr, JSON_UNESCAPED_UNICODE); exit; }
+require_once __DIR__ . '/reward-payment.php';
+$KLIO_WRITE_LOCK = null;
+function out($arr, $code = 200){
+    global $KLIO_WRITE_LOCK;
+    if (is_resource($KLIO_WRITE_LOCK)) { flock($KLIO_WRITE_LOCK, LOCK_UN); fclose($KLIO_WRITE_LOCK); $KLIO_WRITE_LOCK=null; }
+    http_response_code($code); echo json_encode($arr, JSON_UNESCAPED_UNICODE); exit;
+}
 function jread($f, $def){ if (!file_exists($f)) return $def; $j = json_decode((string)file_get_contents($f), true); return is_array($j) ? $j : $def; }
 function jwrite($f, $d){ file_put_contents($f, json_encode($d, JSON_UNESCAPED_UNICODE), LOCK_EX); }
 
@@ -80,6 +86,7 @@ function book_snap($it){
     $s = [];
     foreach (['date','start','end','client','phone','dir','service','services','spec','comment','done','amount','pay','reward','state','src','needinfo','price_src'] as $k)
         $s[$k] = $it[$k] ?? null;
+    foreach (['reward_pay','reward_at'] as $k) if (array_key_exists($k,$it)) $s[$k]=$it[$k];
     return $s;
 }
 
@@ -121,34 +128,11 @@ function cash_load(){
     if ($mig) jwrite($F_CASH, $c);
     return $c;
 }
-function cash_receipts($b, $from){
-    $in = 0; $rw = 0; $list = [];
-    foreach (($b['items'] ?? []) as $it) {
-        if (!empty($it['deleted'])) continue;
-        if (!empty($it['state'])) continue;            /* отмена/неявка — деньги не в кассе */
-        if (($it['pay'] ?? null) !== 'cash') continue; /* безналичные способы кассу не пополняют */
-        $a = (int)($it['amount'] ?? 0); if ($a <= 0) continue;
-        $ct = (int)($it['cash_at'] ?? 0);
-        if (!$ct || $ct < $from) continue;             /* оплата внесена до старта учёта */
-        $in += $a;
-        /* 28.11-В16: вознаграждение мастеру из наличных выдаётся сразу и в кассу не попадает */
-        $r = min($a, max(0, (int)($it['reward'] ?? 0)));
-        $rw += $r;
-        /* 28.11-В17 (ТЗ-5 п.4): поступление — отдельная строка истории кассы */
-        $svc = '';
-        if (!empty($it['services']) && is_array($it['services'])) {
-            $svc = (string)$it['services'][0];
-            if (count($it['services']) > 1) $svc .= ' +' . (count($it['services']) - 1);
-        } else $svc = (string)($it['service'] ?? '');
-        $list[] = ['bid'=>(string)($it['id'] ?? ''), 'at'=>$ct, 'amount'=>$a, 'reward'=>$r, 'net'=>$a - $r,
-                   'svc'=>$svc, 'spec'=>(string)($it['spec'] ?? '')];
-    }
-    return [$in, $rw, $list];
-}
+function cash_receipts($b, $from){ return klio_cash_receipts($b, $from); }
 function cash_public($cash, $b){
     $set = !empty($cash['opening_set']);
-    $in = 0; $rw = 0; $rc = [];
-    if ($set) { [$in, $rw, $rc] = cash_receipts($b, (int)($cash['opening_at'] ?? 0)); }
+    $in = 0; $rw = 0; $rc = []; $rr = [];
+    if ($set) { [$in, $rw, $rc, $rr] = cash_receipts($b, (int)($cash['opening_at'] ?? 0)); }
     $out = 0;
     foreach ($cash['payouts'] as $p) $out += (int)($p['amount'] ?? 0);
     $dep = 0;
@@ -160,6 +144,9 @@ function cash_public($cash, $b){
     $hist = [];
     foreach ($rc as $r) $hist[] = ['kind'=>'receipt', 't'=>$r['at'], 'amount'=>$r['net'], 'gross'=>$r['amount'],
                                    'reward'=>$r['reward'], 'bid'=>$r['bid'], 'svc'=>$r['svc'], 'spec'=>$r['spec']];
+    foreach ($rr as $r) $hist[] = ['kind'=>'reward', 't'=>$r['at'], 'amount'=>$r['amount'],
+                                   'bid'=>$r['bid'], 'svc'=>$r['svc'], 'spec'=>$r['spec'],
+                                   'cat'=>'cost', 'article'=>'Вознаграждение специалисту', 'receiver'=>$r['spec']];
     foreach (($cash['deposits'] ?? []) as $d)
         $hist[] = ['kind'=>'deposit', 't'=>(int)($d['t'] ?? 0), 'amount'=>(int)($d['amount'] ?? 0),
                    'source'=>(string)($d['source'] ?? ''), 'comment'=>(string)($d['comment'] ?? ''), 'by'=>(string)($d['by'] ?? '')];
@@ -245,6 +232,20 @@ if ($action === 'login') {
 /* ================= всё ниже — по токену ================= */
 $me = token_check();
 if (!$me) out(['ok'=>false,'err'=>'Нужна авторизация.'], 401);
+/* Share the existing synchronization lock with DIKIDI; serialize cash and booking writes.
+   A concurrent request receives a retryable conflict instead of overwriting financial data. */
+if (in_array($action, ['save','delete','cash_opening','cash_payout','cash_deposit','state'], true)) {
+    $KLIO_WRITE_LOCK = fopen($DATA . '/gcal.lock', 'c+');
+    if (!$KLIO_WRITE_LOCK || !flock($KLIO_WRITE_LOCK, LOCK_EX | LOCK_NB))
+        out(['ok'=>false,'err'=>'Данные обновляются. Повторите действие.'], 409);
+}
+function klio_reward_check_cash($before,$after){
+    $cash=cash_load();
+    if (empty($cash['opening_set'])) return;
+    $old=cash_public($cash,$before)['balance'];
+    $new=cash_public($cash,$after)['balance'];
+    if ($new<0 && $new<$old) out(['ok'=>false,'err'=>'Недостаточно наличных в кассе для этой операции.'],409);
+}
 
 if ($action === 'whoami') out(['ok'=>true, 'name'=>$me['name']]);
 
@@ -456,11 +457,19 @@ if ($action === 'save') {
     $reward = $body['reward'] ?? null;
     $reward = ($reward === '' || $reward === null) ? null : max(0, (int)$reward);
     $state  = in_array(($body['state'] ?? ''), ['canceled','noshow'], true) ? (string)$body['state'] : '';
-
+    $beforeBook=$b;
+    $rewardEnabled=!is_file($DATA . '/reward-payment-disabled');
     $b['version']++;
     $ver = $b['version'];
 
     if ($isNew) {
+        $op=(string)($body['save_op'] ?? '');
+        if ($op !== '' && preg_match('/^[A-Za-z0-9_-]{12,80}$/',$op)) {
+            foreach ($b['items'] as $existing) if (($existing['save_op'] ?? '') === $op && empty($existing['deleted']))
+                out(['ok'=>true,'version'=>$beforeBook['version'],'item'=>pub_item($existing,$now)]);
+        } else $op='';
+        $resolved=klio_reward_resolve(null,$body,$reward,$now,$rewardEnabled);
+        if (isset($resolved['err'])) out(['ok'=>false,'err'=>$resolved['err']],400);
         $b['seq']++;
         $it = [
             'id'=>'b' . $b['seq'], 'date'=>$date, 'start'=>$start, 'end'=>$end,
@@ -472,11 +481,17 @@ if ($action === 'save') {
         ];
         /* метка поступления наличных в кассу: первая фиксация оплаты «Наличные» */
         if ($pay === 'cash' && $amount !== null && $amount > 0 && $state === '') $it['cash_at'] = $now;
+        $it=klio_reward_apply($it,$resolved);
+        if ($op!=='') $it['save_op']=$op;
         $b['items'][] = $it;
+        if ($resolved['method']==='cash') klio_reward_check_cash($beforeBook,$b);
         book_save($b);
         hist_log('create', 'booking', $it['id'], 'Создана запись', book_info($it), $user, $me['src'],
             ['client'=>$client, 'phone'=>$phone, 'spec'=>$spec, 'service'=>$svcLine,
              'after'=>book_snap($it), 'snap'=>book_snap($it)]);
+        if ($resolved['method']!==null)
+            hist_log('reward_method','booking',$it['id'],'Зафиксирована выплата специалисту',book_info($it),$user,$me['src'],
+                ['spec'=>$spec,'service'=>$svcLine,'fin'=>1,'after'=>klio_reward_audit($it),'snap'=>book_snap($it)]);
         out(['ok'=>true, 'version'=>$ver, 'item'=>pub_item($it, $now)]);
     }
 
@@ -484,6 +499,11 @@ if ($action === 'save') {
     foreach ($b['items'] as $i => $x) if (($x['id'] ?? '') === $id) { $idx = $i; break; }
     if ($idx === null) out(['ok'=>false,'err'=>'Запись не найдена.'], 404);
     $old = $b['items'][$idx];
+    if (!empty($old['deleted'])) out(['ok'=>false,'err'=>'Запись удалена.'],404);
+    if (isset($body['expected_v']) && (int)$body['expected_v'] !== (int)($old['v'] ?? 0))
+        out(['ok'=>false,'err'=>'Запись уже изменена. Откройте её заново.'],409);
+    $resolved=klio_reward_resolve($old,$body,$reward,$now,$rewardEnabled);
+    if (isset($resolved['err'])) out(['ok'=>false,'err'=>$resolved['err']],400);
 
     /* история: сравниваем поля */
     $hist = [];
@@ -502,6 +522,8 @@ if ($action === 'save') {
     if (($old['pay'] ?? null) !== $pay && $pay) $hist[] = 'Способ оплаты: ' . $PAY_RU[$pay];
     $oldReward = $old['reward'] ?? null;
     if ($oldReward !== $reward && $reward !== null) $hist[] = ($oldReward === null ? 'Внесено вознаграждение специалисту: ' : 'Изменено вознаграждение: ') . number_format($reward, 0, '', ' ') . ' ₽';
+    if (klio_reward_method($old)!==$resolved['method'])
+        $hist[]='Способ выплаты специалисту: '.klio_reward_label($resolved['method']);
     $oldState = (string)($old['state'] ?? '');
     if ($oldState !== $state) {
         if ($state === 'canceled') $hist[] = 'Запись отменена';
@@ -514,6 +536,7 @@ if ($action === 'save') {
     $it['client'] = $client; $it['phone'] = $phone; $it['comment'] = $comm;
     $it['dir'] = $dir; $it['service'] = $serv; $it['services'] = $services; $it['spec'] = $spec;
     $it['done'] = $done; $it['amount'] = $amount; $it['pay'] = $pay; $it['reward'] = $reward; $it['state'] = $state;
+    $it=klio_reward_apply($it,$resolved);
     /* метка поступления наличных: ставится один раз при первой фиксации оплаты «Наличные»;
        записи, закрытые до появления кассы, метку не получают и в учёт не попадают */
     if ($pay === 'cash' && $amount !== null && $amount > 0 && $state === '' && empty($it['cash_at'])) $it['cash_at'] = $now;
@@ -522,6 +545,7 @@ if ($action === 'save') {
     if (count($it['history']) > 200) $it['history'] = array_slice($it['history'], -200);
 
     $b['items'][$idx] = $it;
+    if ($resolved['method']==='cash' || klio_reward_method($old)==='cash') klio_reward_check_cash($beforeBook,$b);
     book_save($b);
 
     /* ----- типизированные события в журнал «История действий» ----- */
@@ -553,6 +577,8 @@ if ($action === 'save') {
         $evs[] = [$oldReward === null ? 'reward_new' : 'reward_change', $oldReward === null ? 'Внесено вознаграждение специалисту' : 'Изменено вознаграждение',
             ['Вознаграждение'=>$oldReward === null ? '—' : number_format($oldReward, 0, '', ' ') . ' ₽'],
             ['Вознаграждение'=>number_format($reward, 0, '', ' ') . ' ₽'], 1];
+    if ((klio_reward_method($old)!==null || $resolved['method']!==null) && klio_reward_audit($old)!==klio_reward_audit($it))
+        $evs[]=['reward_method','Выплата специалисту: фиксация / корректировка',klio_reward_audit($old),klio_reward_audit($it),1];
     if ($oldState !== $state) {
         if ($state === 'canceled') $evs[] = ['cancel', 'Запись отменена', [], [], 0];
         elseif ($state === 'noshow') $evs[] = ['noshow', 'Клиент не пришёл', [], [], 0];
@@ -748,12 +774,17 @@ if ($action === 'delete') {
     $b = book_load();
     foreach ($b['items'] as $i => $x) {
         if (($x['id'] ?? '') === $id) {
+            if (isset($body['expected_v']) && (int)$body['expected_v'] !== (int)($x['v'] ?? 0))
+                out(['ok'=>false,'err'=>'Запись уже изменена. Откройте её заново.'],409);
             $snap = book_snap($x);
             $info = book_info($x);
             array_splice($b['items'], $i, 1);
             $b['version']++;
             /* tombstone, чтобы клиенты убрали запись */
             $b['items'][] = ['id'=>$id, 'deleted'=>true, 'v'=>$b['version']];
+            if (klio_reward_method($x)!==null)
+                hist_log('reward_method','booking',$id,'Выплата специалисту: сторно при удалении',$info,$me['name'] ?: '—',$me['src'],
+                    ['spec'=>$snap['spec'] ?? '','fin'=>1,'before'=>klio_reward_audit($x),'after'=>klio_reward_audit(['deleted'=>true])]);
             book_save($b);
             hist_log('delete', 'booking', $id, 'Запись удалена', $info, $me['name'] ?: '—', $me['src'],
                 ['client'=>$snap['client'] ?? '', 'phone'=>$snap['phone'] ?? '', 'spec'=>$snap['spec'] ?? '',

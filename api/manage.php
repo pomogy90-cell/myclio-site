@@ -466,7 +466,7 @@ if ($action === 'save') {
         $op=(string)($body['save_op'] ?? '');
         if ($op !== '' && preg_match('/^[A-Za-z0-9_-]{12,80}$/',$op)) {
             foreach ($b['items'] as $existing) if (($existing['save_op'] ?? '') === $op && empty($existing['deleted']))
-                out(['ok'=>true,'version'=>$beforeBook['version'],'item'=>pub_item($existing,$now)]);
+                out(['ok'=>true,'version'=>$beforeBook['version'],'item'=>pub_item($existing,$now),'cash'=>cash_public(cash_load(),$beforeBook)]);
         } else $op='';
         $resolved=klio_reward_resolve(null,$body,$reward,$now,$rewardEnabled);
         if (isset($resolved['err'])) out(['ok'=>false,'err'=>$resolved['err']],400);
@@ -492,7 +492,7 @@ if ($action === 'save') {
         if ($resolved['method']!==null)
             hist_log('reward_method','booking',$it['id'],'Зафиксирована выплата специалисту',book_info($it),$user,$me['src'],
                 ['spec'=>$spec,'service'=>$svcLine,'fin'=>1,'after'=>klio_reward_audit($it),'snap'=>book_snap($it)]);
-        out(['ok'=>true, 'version'=>$ver, 'item'=>pub_item($it, $now)]);
+        out(['ok'=>true, 'version'=>$ver, 'item'=>pub_item($it, $now),'cash'=>cash_public(cash_load(),$b)]);
     }
 
     $idx = null;
@@ -595,7 +595,7 @@ if ($action === 'save') {
         hist_log($e[0], 'booking', $id, $e[1], $evInfo, $user, $me['src'], $extra);
     }
 
-    out(['ok'=>true, 'version'=>$ver, 'item'=>pub_item($it, $now)]);
+    out(['ok'=>true, 'version'=>$ver, 'item'=>pub_item($it, $now),'cash'=>cash_public(cash_load(),$b)]);
 }
 
 /* ================= CASH_OPENING: однократный ввод начального остатка кассы ================= */
@@ -782,14 +782,14 @@ if ($action === 'delete') {
             $b['version']++;
             /* tombstone, чтобы клиенты убрали запись */
             $b['items'][] = ['id'=>$id, 'deleted'=>true, 'v'=>$b['version']];
+            book_save($b);
             if (klio_reward_method($x)!==null)
                 hist_log('reward_method','booking',$id,'Выплата специалисту: сторно при удалении',$info,$me['name'] ?: '—',$me['src'],
                     ['spec'=>$snap['spec'] ?? '','fin'=>1,'before'=>klio_reward_audit($x),'after'=>klio_reward_audit(['deleted'=>true])]);
-            book_save($b);
             hist_log('delete', 'booking', $id, 'Запись удалена', $info, $me['name'] ?: '—', $me['src'],
                 ['client'=>$snap['client'] ?? '', 'phone'=>$snap['phone'] ?? '', 'spec'=>$snap['spec'] ?? '',
                  'service'=>$snap['service'] ?? '', 'del'=>1, 'before'=>$snap, 'snap'=>$snap]);
-            out(['ok'=>true, 'version'=>$b['version']]);
+            out(['ok'=>true, 'version'=>$b['version'],'cash'=>cash_public(cash_load(),$b)]);
         }
     }
     out(['ok'=>false,'err'=>'Запись не найдена.'], 404);

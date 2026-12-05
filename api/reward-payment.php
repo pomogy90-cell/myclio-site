@@ -62,6 +62,9 @@ function klio_cash_receipts($b, $from){
 function klio_reward_audit($it){
     $m=klio_reward_method($it);
     $r=max(0,(int)($it['reward'] ?? 0));
-    return ['reward_pay'=>$m,'reward'=>$r,'reward_at'=>$it['reward_at'] ?? null,
-            'cash_reward'=>($m==='cash' && empty($it['state']) && empty($it['deleted'])) ? $r : 0];
+    $active=empty($it['state']) && empty($it['deleted']);
+    $legacy=$m===null && ($it['pay'] ?? null)==='cash' && !empty($it['cash_at']) ? min(max(0,(int)($it['amount'] ?? 0)),$r) : 0;
+    return ['reward_pay'=>$m,'reward'=>$r,'reward_at'=>$it['reward_at'] ?? null,'active'=>$active,
+            'cash_reward'=>$active ? ($m==='cash' ? $r : $legacy) : 0,
+            'transfer_reward'=>($active && $m==='transfer') ? $r : 0];
 }

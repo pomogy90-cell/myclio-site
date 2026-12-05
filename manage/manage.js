@@ -50,7 +50,9 @@ function t2m(t){ var p = t.split(':'); return (+p[0])*60 + (+p[1]); }
 function m2t(m){ return p2(Math.floor(m/60)) + ':' + p2(m%60); }
 
 /* отпечаток состояния кассы — чтобы перерисовывать блок только при реальном изменении */
-function cashStamp(c){ return JSON.stringify([c.opening_set, c.opening, c.in, c.in_full, c.rewards, c.dep, c.out, c.balance, (c.history || []).length]); }
+function cashStamp(c){ return JSON.stringify([c.opening_set, c.opening, c.in, c.in_full, c.rewards, c.dep, c.out, c.balance, c.history || []]); }
+var REWARD_PAY_RU = {cash:'Наличные',transfer:'Перевод (СБП)',unknown:'Способ не указан (история)'};
+function rewardPayKey(it){ return (it.reward||0)>0 ? (REWARD_PAY_RU[it.reward_pay] && it.reward_pay!=='unknown' ? it.reward_pay : 'unknown') : ''; }
 /* статьи расходов категории «Затраты» (зеркало списка в api/manage.php) */
 var CASH_ARTS = ['Расходы на салон «Клио»', 'Офисные расходы', 'Представительские расходы',
   'Оплата сервисов и программного обеспечения', 'Оплата сторонних услуг',
@@ -1163,6 +1165,7 @@ function openCard(bid, soft, prefill){
       service:(prefill&&prefill.service)||'', spec:(prefill&&prefill.spec)||S.fSpec||'', comment:'',
       done:0, amount:null, pay:null, reward:null, state:'', history:[]};
   }
+  var saveOp = isNew ? Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+'-'+Math.random().toString(36).slice(2) : '';
   var st = statusOf(it);
   var old = document.getElementById('mngOvl'); if (old) old.remove();
   var ovl = document.createElement('div');
@@ -1257,6 +1260,9 @@ function openCard(bid, soft, prefill){
     '</div>' +
     '<label class="mng-lbl">Вознаграждение специалисту, ₽</label>' +
     '<input class="mng-inp" id="mcReward" type="number" min="0" step="100" value="' + (it.reward!=null?it.reward:'') + '" placeholder="Ещё не рассчитаны">' +
+    '<label class="mng-lbl" for="mcRewardPay">Способ выплаты специалисту</label>' +
+    '<select class="mng-sel" id="mcRewardPay"><option value="">' + (rewardPayKey(it)==='unknown'?'Способ не указан (история)':'Выберите способ выплаты') + '</option>' +
+      ['cash','transfer'].map(function(m){return '<option value="' + m + '"' + (it.reward_pay===m?' selected':'') + '>' + REWARD_PAY_RU[m] + '</option>';}).join('') + '</select>' +
     '<label class="mng-check' + (it.reward===0?'':' off') + '" id="mcNoRewW" style="margin-top:8px"><input type="checkbox" id="mcNoRew"' + (it.reward===0?' checked':'') + '><span>Без оплаты специалисту</span></label>' +
     '<hr class="mng-hr">' +
     '<div style="display:flex;justify-content:space-between;align-items:baseline"><span style="color:var(--mut)">Остаток салона</span><span class="mng-rest" id="mcRest">' + rub(rest) + '</span></div>' +
@@ -1375,6 +1381,7 @@ function openCard(bid, soft, prefill){
     var a = parseInt($('mcAmount').value, 10); if (isNaN(a)) a = 0;
     var r = parseInt($('mcReward').value, 10); if (isNaN(r)) r = 0;
     $('mcRest').textContent = rub(a - r);
+    $('mcRewardPay').disabled = r <= 0 || $('mcNoRew').checked;
   }
   $('mcAmount').oninput = updRest; $('mcReward').oninput = updRest;
   /* тумблер «Без оплаты специалисту» */
@@ -1388,6 +1395,7 @@ function openCard(bid, soft, prefill){
   }
   $('mcNoRew').onchange = applyNoRew;
   if ($('mcNoRew').checked) applyNoRew();
+  else updRest();
 
   $('mcX').onclick = function(){ ovl.remove(); S.dirty = false; };
   ovl.onclick = function(e){ if (e.target === ovl) { ovl.remove(); S.dirty = false; } };
@@ -1434,6 +1442,9 @@ function openCard(bid, soft, prefill){
       amount: $('mcAmount').value === '' ? null : Math.max(0, parseInt($('mcAmount').value, 10) || 0),
       pay: payEl ? payEl.value : null,
       reward: $('mcNoRew').checked ? 0 : ($('mcReward').value === '' ? null : Math.max(0, parseInt($('mcReward').value, 10) || 0)),
+      reward_pay: $('mcRewardPay').disabled ? null : ($('mcRewardPay').value || null),
+      expected_v: isNew ? undefined : (it.v || 0),
+      save_op: saveOp || undefined,
       state: it.state || ''
     };
   }
@@ -1442,10 +1453,12 @@ function openCard(bid, soft, prefill){
     if (extra) for (var k in extra) data[k] = extra[k];
     data.action = 'save';
     if (!data.service) { toast('Укажите услугу'); return; }
+    if ((data.reward||0)>0 && !data.reward_pay && (isNew || data.reward !== it.reward)) { toast('Укажите способ выплаты специалисту'); return; }
     $('mcSave').disabled = true;
     api(null, data).then(function(j){
       S.version = j.version;
       S.items[j.item.id] = j.item;
+      if (j.cash) { S.cash=j.cash; S.cashStamp=cashStamp(j.cash); }
       S.dirty = false;
       refreshViews(); updateBadges();
       ovl.remove(); /* 28.11-В16: после «Сохранить» карточка закрывается */
@@ -1461,7 +1474,7 @@ function openCard(bid, soft, prefill){
   var r2 = $('mcReopen'); if (r2) r2.onclick = function(){ doSave({state:''}); };
   var del = $('mcDel'); if (del) del.onclick = function(){
     askYes('Удаление записи', 'Удалить запись «' + svcLine(it) + ' · ' + dRus(it.date) + ' ' + it.start + '»?\n\nЗапись исчезнет из календаря и баланса у всех участников. Полные сведения и кто удалил — сохранятся в разделе «История».', 'Удалить', function(){
-      api(null, {action:'delete', id:it.id}).then(function(j){ S.version = j.version; delete S.items[it.id]; ovl.remove(); refreshViews(); updateBadges(); toast('Запись удалена'); }).catch(function(e){ toast(e.msg||'Ошибка'); });
+      api(null, {action:'delete', id:it.id, expected_v:it.v || 0}).then(function(j){ S.version = j.version; if(j.cash){S.cash=j.cash; S.cashStamp=cashStamp(j.cash);} delete S.items[it.id]; ovl.remove(); refreshViews(); updateBadges(); toast('Запись удалена'); }).catch(function(e){ toast(e.msg||'Ошибка'); });
     });
   };
   if (soft !== true) { var md = $('mcDone'); if (md && !isNew) md.focus(); }
@@ -1513,6 +1526,7 @@ function balItems(){
     if (it.amount == null && it.reward == null) return; /* по записи ещё нет денег */
     if (S.bal.fSpec && it.spec !== S.bal.fSpec) return;
     if (S.bal.fPay && it.pay !== S.bal.fPay) return;
+    if (S.bal.fReward && rewardPayKey(it) !== S.bal.fReward) return;
     out.push(it);
   });
   out.sort(function(a,b){ return (a.date + a.start) < (b.date + b.start) ? -1 : 1; });
@@ -1531,10 +1545,11 @@ function cashHtml(r){
     var ds = d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
     return ds >= from && ds <= to;
   });
-  var costSum = 0, profitSum = 0, inSum = 0, depSum = 0;
+  var costSum = 0, profitSum = 0, inSum = 0, depSum = 0, rewardSum = 0;
   rows.forEach(function(h){
     if (h.kind === 'receipt') inSum += h.amount || 0;
     else if (h.kind === 'deposit') depSum += h.amount || 0;
+    else if (h.kind === 'reward') rewardSum += h.amount || 0;
     else if ((h.cat || 'cost') === 'profit') profitSum += h.amount || 0;
     else costSum += h.amount || 0;
   });
@@ -1543,6 +1558,7 @@ function cashHtml(r){
     if (flt === 'all') return true;
     if (flt === 'receipt') return h.kind === 'receipt';
     if (flt === 'deposit') return h.kind === 'deposit';
+    if (flt === 'reward') return h.kind === 'reward';
     return h.kind === 'payout' && (h.cat || 'cost') === flt;
   });
 
@@ -1552,7 +1568,7 @@ function cashHtml(r){
       '<div class="mc-cap">Текущий остаток наличных</div>' +
       '<div class="mc-sum" id="mcCashSum">' + rub(c.balance) + '</div>' +
       ((c.rewards || 0) > 0
-        ? '<div class="mc-note">Наличные по записям: ' + rub(c.in_full || 0) + ' · из них мастерам: −' + rub(c.rewards) + '</div>'
+        ? '<div class="mc-note">Наличные по записям: ' + rub(c.in_full || 0) + ' · выплаты мастерам наличными: −' + rub(c.rewards) + '</div>'
         : '') +
       (c.opening_set
         ? '<div style="display:flex;gap:8px;margin-top:10px">' +
@@ -1567,7 +1583,7 @@ function cashHtml(r){
               '<button class="mng-btn gold" id="cashOpenBtn" style="flex:1">Задать остаток</button>' +
             '</div>' +
           '</div>') +
-      '<div class="mc-hint">В кассу поступает оплата наличными за вычетом вознаграждения мастера — мастер получает свою часть сразу из наличных. Кнопка «Внести в кассу» — для ручного внесения наличных (размен, подкрепление): такие суммы выручкой не считаются. Остаток не зависит от выбранного периода и переносится между днями, месяцами и годами.</div>' +
+      '<div class="mc-hint">Кассу пополняет наличная оплата клиента; выплата специалисту наличными уменьшает её независимо от оплаты клиента. Перевод (СБП) не меняет кассу. Исторические записи сохраняют прежний расчёт. Кнопка «Внести в кассу» — для ручного внесения наличных (размен, подкрепление): такие суммы выручкой не считаются. Остаток не зависит от выбранного периода и переносится между днями, месяцами и годами.</div>' +
     '</div>';
 
   var rowsHtml = shown.length ? shown.map(function(h){
@@ -1583,6 +1599,11 @@ function cashHtml(r){
         ((h.reward || 0) > 0 ? '<div class="mc-r2">Наличные ' + rub(h.gross || 0) + ' − мастеру ' + rub(h.reward) + '</div>' : '') +
         '<div class="mc-r3">' + dt + ' · закрытие заявки</div>' +
       '</div>';
+    }
+    if (h.kind === 'reward') {
+      return '<div class="mc-row mc-link" data-bid="' + esc(h.bid || '') + '" title="Открыть запись">' +
+        '<div class="mc-r1"><b>Выплата специалисту наличными</b><span class="mc-cat cost">Вознаграждение</span><span class="mc-amt">−' + rub(h.amount||0) + '</span></div>' +
+        '<div class="mc-r2">Заявка №' + esc(String(h.bid||'').replace(/^b/i,'')) + ' · ' + esc(h.spec||'—') + ' · ' + esc(h.svc||'—') + '</div><div class="mc-r3">' + dt + '</div></div>';
     }
     if (h.kind === 'deposit') {
       return '<div class="mc-row">' +
@@ -1608,11 +1629,12 @@ function cashHtml(r){
       '<div class="mc-kpis">' +
         '<div class="mc-kpi in"><span>Поступления за период</span><b>' + rub(inSum + depSum) + '</b></div>' +
         '<div class="mc-kpi cost"><span>Затраты за период</span><b>' + rub(costSum) + '</b></div>' +
+        '<div class="mc-kpi cost"><span>Отдельные выплаты мастерам наличными</span><b>' + rub(rewardSum) + '</b></div>' +
         '<div class="mc-kpi profit"><span>Прибыль за период</span><b>' + rub(profitSum) + '</b></div>' +
         '<div class="mc-kpi dep"><span>Из них внесено вручную</span><b>' + rub(depSum) + '</b></div>' +
       '</div>' +
       '<div class="mc-rh"><span>История операций</span><span class="mc-flt">' +
-        [['all','Все'],['receipt','Поступления'],['deposit','Внесения'],['cost','Затраты'],['profit','Прибыль']].map(function(f){
+        [['all','Все'],['receipt','Поступления'],['deposit','Внесения'],['reward','Выплаты мастерам'],['cost','Затраты'],['profit','Прибыль']].map(function(f){
           return '<button class="mng-btn sm' + (flt === f[0] ? ' on' : '') + '" data-cflt="' + f[0] + '">' + f[1] + '</button>';
         }).join('') + '</span></div>' +
       '<div class="mc-list">' + rowsHtml + '</div>' +
@@ -1847,12 +1869,12 @@ function renderBal(){
   var body = document.getElementById('mngBody');
   var r = balRange();
   var items = balItems();
-  var sumA = 0, sumR = 0, byPay = {cash:0,qr:0,sbp:0,term:0}, bySpec = {};
+  var sumA = 0, sumR = 0, byPay = {cash:0,qr:0,sbp:0,term:0}, bySpec = {}, byReward={cash:0,transfer:0,unknown:0};
   items.forEach(function(it){
     var a = it.amount || 0, rw = it.reward || 0;
     sumA += a; sumR += rw;
     if (it.pay && a) byPay[it.pay] += a;
-    if (rw) bySpec[it.spec] = (bySpec[it.spec] || 0) + rw;
+    if (rw) { bySpec[it.spec] = (bySpec[it.spec] || 0) + rw; byReward[rewardPayKey(it)] += rw; }
   });
   var specRows = Object.keys(bySpec).sort().map(function(s){ return '<div>' + esc(s) + ': <b>' + rub(bySpec[s]) + '</b></div>'; }).join('');
 
@@ -1872,6 +1894,7 @@ function renderBal(){
   var occRow = function(it){
     return '<tr class="r" data-bid="' + it.id + '"><td>' + esc(dRus(it.date)) + ' ' + esc(it.start) + '</td><td>' + esc(svcLine(it)) + '</td><td>' + esc(it.spec || '—') + '</td>' +
       '<td>' + (it.amount!=null?rub(it.amount):'—') + '</td><td>' + (it.pay?PAY_RU[it.pay]:'—') + '</td><td>' + (it.reward!=null?rub(it.reward):'—') + '</td>' +
+      '<td>' + esc(REWARD_PAY_RU[rewardPayKey(it)]||'—') + '</td>' +
       '<td>' + (it.amount!=null||it.reward!=null ? rub((it.amount||0)-(it.reward||0)) : '—') + '</td></tr>';
   };
   var zapis = function(n){ var m10 = n%10, m100 = n%100; return m10===1&&m100!==11?'запись':(m10>=2&&m10<=4&&(m100<10||m100>=20)?'записи':'записей'); };
@@ -1880,9 +1903,9 @@ function renderBal(){
     return '<details class="mng-bgrp"><summary><span class="gn">' + esc(k) + '</span>' +
       '<span class="gc">' + G.n + ' ' + zapis(G.n) + '</span>' +
       '<span class="ga">' + rub(G.a) + '</span></summary>' +
-      '<div style="overflow-x:auto"><table class="mng-table"><tr><th>Дата</th><th>Услуга</th><th>Специалист</th><th>Получено</th><th>Оплата</th><th>Вознаграждение</th><th>Остаток</th></tr>' +
+      '<div style="overflow-x:auto"><table class="mng-table"><tr><th>Дата</th><th>Услуга</th><th>Специалист</th><th>Получено</th><th>Оплата</th><th>Вознаграждение</th><th>Способ выплаты</th><th>Остаток</th></tr>' +
       G.its.map(occRow).join('') +
-      '<tr class="sum"><td colspan="3">Итого · ' + esc(k) + '</td><td>' + rub(G.a) + '</td><td></td><td>' + rub(G.r) + '</td><td>' + rub(G.a - G.r) + '</td></tr></table></div></details>';
+      '<tr class="sum"><td colspan="3">Итого · ' + esc(k) + '</td><td>' + rub(G.a) + '</td><td></td><td>' + rub(G.r) + '</td><td></td><td>' + rub(G.a - G.r) + '</td></tr></table></div></details>';
   }).join('');
 
   body.innerHTML =
@@ -1898,6 +1921,7 @@ function renderBal(){
     '<div class="mng-bar">' +
       '<select class="mng-sel" id="bSpec"><option value="">Все специалисты</option>' + S.meta.specialists.map(function(s){ return '<option' + (S.bal.fSpec===s?' selected':'') + '>' + esc(s) + '</option>'; }).join('') + '</select>' +
       '<select class="mng-sel" id="bPay"><option value="">Все способы оплаты</option>' + Object.keys(PAY_RU).map(function(p){ return '<option value="' + p + '"' + (S.bal.fPay===p?' selected':'') + '>' + PAY_RU[p] + '</option>'; }).join('') + '</select>' +
+      '<select class="mng-sel" id="bReward"><option value="">Все способы выплаты</option>' + Object.keys(REWARD_PAY_RU).map(function(m){return '<option value="' + m + '"' + (S.bal.fReward===m?' selected':'') + '>' + REWARD_PAY_RU[m] + '</option>';}).join('') + '</select>' +
     '</div>' +
     '<div class="mng-bar"><div class="mng-seg mng-gseg">' +
       '<button data-bg="svc"' + (g==='svc'?' class="on"':'') + '>По услугам</button>' +
@@ -1913,6 +1937,7 @@ function renderBal(){
       '<div>Наличные: <b>' + rub(byPay.cash) + '</b></div><div>QR-код: <b>' + rub(byPay.qr) + '</b></div>' +
       '<div>СБП: <b>' + rub(byPay.sbp) + '</b></div><div>Терминал: <b>' + rub(byPay.term) + '</b></div>' +
     '</div>' +
+    '<div class="mng-chips"><div>Вознаграждение наличными: <b>' + rub(byReward.cash) + '</b></div><div>Вознаграждение переводом (СБП): <b>' + rub(byReward.transfer) + '</b></div><div>Способ не указан (история): <b>' + rub(byReward.unknown) + '</b></div></div>' +
     (specRows ? '<div class="mng-chips">' + specRows + '</div>' : '') +
     (items.length ? groupsHtml : '<div class="mng-empty">За выбранный период денежных операций нет.</div>') +
     cashHtml(r); /* блок «Касса» — внизу, после всех финансовых показателей */
@@ -1927,6 +1952,7 @@ function renderBal(){
   if (bf) bf.onclick = function(){ S.bal.from = document.getElementById('bFrom').value; S.bal.to = document.getElementById('bTo').value; renderBal(); };
   document.getElementById('bSpec').onchange = function(){ S.bal.fSpec = this.value; renderBal(); };
   document.getElementById('bPay').onchange = function(){ S.bal.fPay = this.value; renderBal(); };
+  document.getElementById('bReward').onchange = function(){ S.bal.fReward=this.value; renderBal(); };
   Array.prototype.forEach.call(body.querySelectorAll('tr.r'), function(tr){
     tr.onclick = function(){ openCard(tr.dataset.bid); };
   });
@@ -2091,6 +2117,7 @@ var EV_META = {
   paymethod:     {i:'💳', c:'orange', ru:'Изменён способ оплаты'},
   reward_new:    {i:'💰', c:'green',  ru:'Внесено вознаграждение'},
   reward_change: {i:'💰', c:'green',  ru:'Изменено вознаграждение'},
+  reward_method: {i:'💰', c:'green', ru:'Способ выплаты специалисту / корректировка'},
   complete:      {i:'🏁', c:'green',  ru:'Запись завершена'},
   delete:        {i:'🗑️', c:'red',    ru:'Удаление записи'},
   lead_delete:   {i:'🗑️', c:'red',    ru:'Удаление заявки'},
@@ -2117,12 +2144,15 @@ function evDay(t){
 }
 var HIST_NM = {date:'Дата посещения', start:'Время начала', end:'Время окончания', client:'Клиент', phone:'Телефон',
   dir:'Направление', service:'Услуга', spec:'Специалист', comment:'Комментарий', done:'Услуга оказана',
-  amount:'Получено, ₽', pay:'Способ оплаты', reward:'Вознаграждение, ₽', state:'Статус',
+  amount:'Получено, ₽', pay:'Способ оплаты', reward:'Вознаграждение, ₽', reward_pay:'Способ выплаты специалисту', reward_at:'Дата расчёта', cash_reward:'Учётное списание наличных, ₽', transfer_reward:'Учётная выплата переводом, ₽', active:'Активная запись', state:'Статус',
   src:'Источник', needinfo:'Требует уточнения', price_src:'Источник цены',
   name:'Клиент', type:'Тип заявки', wdate:'Желаемая дата', wtime:'Желаемое время'};
 function histVal(k, v){
   if (v !== null && typeof v === 'object') return null;
   if (k === 'pay') return PAY_RU[v] || v;
+  if (k === 'reward_pay') return REWARD_PAY_RU[v] || REWARD_PAY_RU.unknown;
+  if (k === 'reward_at') return v ? evDT(v) : '—';
+  if (k === 'active') return v ? 'да' : 'нет';
   if (k === 'state') return {canceled:'Отменена', noshow:'Клиент не пришёл', '':'—'}[v] || v;
   if (k === 'done') return v ? 'да' : 'нет';
   return v;
@@ -2293,7 +2323,7 @@ var NF_TABS = [
 var NF_GROUPS = {
   book: ['create','edit','reschedule','service_change','spec_change','cancel','noshow','return','done','complete','delete'],
   lead: ['lead_new','lead_done','lead_delete'],
-  pay:  ['pay_new','pay_change','paymethod','reward_new','reward_change','cash_opening','cash_payout'],
+  pay:  ['pay_new','pay_change','paymethod','reward_new','reward_change','reward_method','cash_opening','cash_payout'],
   sys:  []
 };
 if (!S.nfTab) S.nfTab = '';

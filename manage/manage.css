@@ -556,3 +556,16 @@ border-radius:14px;padding:11px 13px;align-items:flex-start}
 #klioManage .journal-v2 .mng-gcol>.mng-ghead:has(.journal-avatar){justify-content:flex-start;padding:4px 8px;gap:8px;overflow:hidden;text-align:left}
 #klioManage .journal-v2 .journal-avatar{width:40px;height:40px;flex:0 0 40px;border-radius:50%;display:grid;place-items:center;background:#f0e2d8;color:var(--wine);font-size:16px;font-weight:700}
 #klioManage .journal-v2 .journal-head-name{min-width:0;max-height:40px;overflow:hidden;overflow-wrap:anywhere;line-height:16px}
+
+/* JOURNAL-01: keep the admin shell inside the viewport; only the calendar scrolls. */
+.main:has(#klioManage .journal-v2){min-width:0}
+#klioManage:has(.journal-v2),#klioManage:has(.journal-v2) .mng-body{min-width:0;max-width:100%}
+#klioManage .journal-v2{max-width:100%}
+@media(min-width:821px){
+ #klioManage:has(.journal-v2) .mng-ctools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:4px 0 6px}
+ #klioManage:has(.journal-v2) .mng-segrow,#klioManage:has(.journal-v2) .mng-datenav{flex:0 1 auto;margin:0}
+ #klioManage:has(.journal-v2) .mng-datenav .tt{min-width:150px;padding:0 4px}
+ #klioManage:has(.journal-v2) .mng-seg button{white-space:nowrap;padding:7px 10px}
+ #klioManage:has(.journal-v2) .journal-scales{flex:0 0 auto}
+ #klioManage:has(.journal-v2) .mng-dstrip{display:none}
+}

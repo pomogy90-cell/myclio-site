@@ -104,9 +104,15 @@ function specColor(s){
   var i = S.meta.specialists.indexOf(s);
   return SPEC_CL[(i < 0 ? 0 : i) % SPEC_CL.length];
 }
+function journalResources(specialists,hasSolarium){
+  var out=specialists.slice();
+  if(hasSolarium)SOL_SPECS.forEach(function(c){if(out.indexOf(c)<0)out.push(c);});
+  return out;
+}
 function visSpecs(){
   var hide = S.ui.hideSpecs || [];
-  return S.meta.specialists.filter(function(s){ return hide.indexOf(s) < 0; });
+  var list=journalV2()?journalResources(S.meta.specialists,!!solDirObj()):S.meta.specialists;
+  return list.filter(function(s){ return hide.indexOf(s) < 0; });
 }
 
 /* ---------- API ---------- */
@@ -312,6 +318,7 @@ function startPoll(){
 }
 function poll(){
   if (document.hidden || !S.token) return;
+  journalTick();
   api('action=state&since=' + S.version).then(function(j){
     if (j.meta) S.meta = j.meta;
     if (j.cash) { /* касса: обновление у всех пользователей, даже если записи не менялись */
@@ -579,7 +586,7 @@ function svcPrice(dirCat, name, durMin){
   return d && d.price ? d.price[name] : null;
 }
 function dirInList(dir){ return allDirs().indexOf(dir) >= 0; }
-function specInList(sp){ return !!sp && S.meta.specialists.indexOf(sp) >= 0; }
+function specInList(sp){ return !!sp && (S.meta.specialists.indexOf(sp) >= 0 || (journalV2()&&!!solDirObj()&&SOL_SPECS.indexOf(sp)>=0)); }
 var TINT_HEX = {rose:'#a95d6d', olive:'#8f9457', gold:'#c9a24b', lilac:'#9580a8'};
 function dirColor(dir){ return TINT_HEX[dirTint(dir)] || '#a95d6d'; }
 /* переключатель «по услугам / по мастерам» + чипсы выбранной группы */
@@ -849,6 +856,11 @@ function openJournalSlot(col,starts,e){
   pop.style.left=left+'px';pop.style.top=top+'px';
   buttons[0].focus();
 }
+function journalHeader(col){
+  var label=col==='__nospec__'?'Без мастера':col;
+  var initial=col==='__nospec__'?'?':label.trim().charAt(0).toUpperCase();
+  return '<span class="journal-avatar" aria-hidden="true">'+esc(initial)+'</span><span class="journal-head-name">'+esc(label)+'</span>';
+}
 function renderDay(){
   var byDir = (S.ui.groupBy !== 'spec') && S.dirs.length;
   var cols;
@@ -893,6 +905,7 @@ function renderDay(){
       : (col === '__nospec__'
           ? '<span class="dot" style="background:#9a8f7d"></span>Без мастера'
           : '<span style="color:' + specColor(col) + '">●</span> ' + esc(col));
+    if(journalV2()&&!byDir)head=journalHeader(col);
     h += '<div class="mng-gcol"><div class="mng-ghead">' + head + '</div>' +
       '<div class="mng-daycol" data-col="' + esc(col) + '" style="height:' + totalH + 'px">';
     for (var mnt = 0; mnt < (WORK_END - WORK_START) * 60; mnt += step) {
@@ -964,7 +977,24 @@ function journalOverlap(items){
   });
   flush();return out;
 }
+function journalNowOffset(day,now){
+  if(day!==todayStr())return null;
+  var mins=now.getHours()*60+now.getMinutes()+now.getSeconds()/60;
+  if(mins<WORK_START*60||mins>=WORK_END*60)return null;
+  return (mins-WORK_START*60)/60*hh();
+}
+function journalTick(){
+  if(!journalV2()||S.view!=='cal'||S.calMode!=='day')return;
+  var offset=journalNowOffset(S.date,new Date());
+  Array.prototype.forEach.call(root.querySelectorAll('.journal-v2 .mng-daycol'),function(col){
+    var line=col.querySelector('.mng-now');
+    if(offset===null){if(line)line.remove();return;}
+    if(!line){line=document.createElement('div');line.className='mng-now';col.appendChild(line);}
+    line.style.top=offset+'px';
+  });
+}
 function nowLine(d){
+  if(journalV2()){var offset=journalNowOffset(d,new Date());return offset===null?'':'<div class="mng-now" style="top:'+offset+'px"></div>';}
   if (d !== todayStr()) return '';
   var now = new Date(), mins = now.getHours()*60 + now.getMinutes();
   if (mins < WORK_START*60 || mins > WORK_END*60) return '';
@@ -1405,6 +1435,7 @@ function openCard(bid, soft, prefill){
       client:(prefill&&prefill.client)||'', phone:(prefill&&prefill.phone)||'', dir:(prefill&&prefill.dir)||(S.dirs[0]&&S.dirs[0].cat)||'',
       service:(prefill&&prefill.service)||'', spec:(prefill&&prefill.spec)||S.fSpec||'', comment:'',
       done:0, amount:null, pay:null, reward:null, state:'', history:[]};
+    if(journalV2()&&prefill&&Object.prototype.hasOwnProperty.call(prefill,'spec'))it.spec=prefill.spec;
   }
   var st = statusOf(it);
   var old = document.getElementById('mngOvl'); if (old) old.remove();
@@ -1593,8 +1624,8 @@ function openCard(bid, soft, prefill){
       if (v && Array.prototype.some.call(s.options, function(o){ return o.text === v; })) s.value = v;
     });
   }
-  function fillSpec(){ var keep = $('mcSpec').value; $('mcSpec').innerHTML = specOptsFor($('mcDir').value, keep); }
-  function fillDur(){ var keep = +$('mcDur').value; $('mcDur').innerHTML = durOptsFor($('mcDir').value, keep); }
+  function fillSpec(){ var keep = $('mcSpec').value; if(journalV2()&&(($('mcDir').value===SOL_DIR)!==(SOL_SPECS.indexOf(keep)>=0)))keep=''; $('mcSpec').innerHTML = specOptsFor($('mcDir').value, keep); }
+  function fillDur(){ var keep = +$('mcDur').value; if(journalV2()&&$('mcDir').value===SOL_DIR&&(keep<1||keep>30))keep=10; $('mcDur').innerHTML = durOptsFor($('mcDir').value, keep); }
   $('mcDir').onchange = function(){ refillSvcSelects(); fillSpec(); fillDur(); markDirty(); renderFree(); updSvcPrice(); };
   /* свободные окна: на основании существующих записей специалиста */
   function renderFree(){

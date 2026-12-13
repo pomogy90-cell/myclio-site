@@ -29,7 +29,9 @@ try {
 try { S.notifSeq = +(localStorage.getItem('klio_manage_nfseq') || 0); } catch(e){}
 function saveUi(){ try { localStorage.setItem('klio_manage_ui', JSON.stringify(S.ui)); } catch(e){} }
 function journalV2(){ return S.panel && !/[?&]journal=legacy(?:&|$)/.test(location.search) && /[?&]journal=v2(?:&|$)/.test(location.search); }
-function hh(){ return +S.ui.hourH || 64; }
+var journalScale=15;
+function journalStep(){return journalScale;}
+function hh(){ return journalV2() ? 1800/journalStep() : (+S.ui.hourH || 64); }
 
 /* источник действий: приложение (APK заходит с ?src=app), админка или браузер */
 function appSrc(){
@@ -516,6 +518,7 @@ function calTools(){
       '<button class="mng-today" id="calToday">Сегодня</button>' +
       '<button class="mng-navb" id="calNext">' + IC.chevR + '</button></div>' +
       dateStrip();
+    if (journalV2()) h += '<div class="mng-seg journal-scales">' + [30,15,10,5].map(function(n){return '<button data-jscale="'+n+'"'+(journalStep()===n?' class="on"':'')+'>'+n+' мин</button>';}).join('') + '</div>';
   }
   h += '</div>';
   return h;
@@ -595,6 +598,7 @@ function groupChips(){
   return h;
 }
 function bindCalTools(){
+  Array.prototype.forEach.call(root.querySelectorAll('[data-jscale]'),function(b){b.onclick=function(){journalScale=+b.dataset.jscale;renderCal(true);};});
   Array.prototype.forEach.call(root.querySelectorAll('[data-m]'), function(b){
     b.onclick = function(){ if (S.calMode !== b.dataset.m) { S.calMode = b.dataset.m; renderCal(); } };
   });
@@ -660,7 +664,7 @@ function renderCal(keepScroll){
     if (g2) {
       if (keepScroll) { g2.scrollTop = sy; g2.scrollLeft = sx; }
       else if (S.date === todayStr()) g2.scrollTop = Math.max(0, (new Date().getHours() - WORK_START - 1) * hh());
-      bindPinch(g2);
+      if (!journalV2()) bindPinch(g2);
     }
   } else if (S.calMode === 'month') {
     bindMatrix();
@@ -771,7 +775,7 @@ function renderDay(){
     if (anyNoSpec) cols = cols.concat(['__nospec__']);
   }
   var totalH = (WORK_END - WORK_START) * hh();
-  var step = +S.ui.step || 15;
+  var step = journalV2() ? journalStep() : (+S.ui.step || 15);
   var h = '<div class="mng-gridwrap' + (journalV2() ? ' journal-v2' : '') + '" id="mngGridWrap"><div class="mng-grid">';
   /* временная шкала — фиксируется слева */
   h += '<div class="mng-gtime"><div class="mng-ghead"></div>';
@@ -782,7 +786,7 @@ function renderDay(){
       if (byDir) return (col === '__other__') ? !dirInList(it.dir) : (it.dir === col);
       return (col === '__nospec__') ? !specInList(it.spec) : (it.spec === col);
     });
-    var laid = layoutOverlaps(colItems);
+    var laid = journalV2() ? journalOverlap(colItems) : layoutOverlaps(colItems);
     var head = byDir
       ? '<span class="dot" style="background:' + (col === '__other__' ? '#9a8f7d' : dirColor(col)) + '"></span>' + esc(col === '__other__' ? 'Прочее' : col)
       : (col === '__nospec__'
@@ -844,6 +848,20 @@ function layoutOverlaps(items){
     group.forEach(function(g){ g.cols = Math.max(g.cols, maxc); });
   });
   return out;
+}
+function journalOverlap(items){
+  var sorted=items.slice().sort(function(a,b){return t2m(a.start)-t2m(b.start);});
+  var out=[], group=[], active=[], peak=1;
+  function flush(){group.forEach(function(r){r.cols=peak;});group=[];peak=1;}
+  sorted.forEach(function(it){
+    var s=t2m(it.start);
+    active=active.filter(function(r){return r.e>s;});
+    if(!active.length) flush();
+    var lane=0;while(active.some(function(r){return r.col===lane;}))lane++;
+    var r={it:it,col:lane,e:t2m(it.end),cols:1};
+    active.push(r);group.push(r);out.push(r);peak=Math.max(peak,lane+1);
+  });
+  flush();return out;
 }
 function nowLine(d){
   if (d !== todayStr()) return '';

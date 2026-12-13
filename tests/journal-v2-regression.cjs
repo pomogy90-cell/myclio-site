@@ -1,0 +1,103 @@
+'use strict';
+// JOURNAL-01 regression tests against the actual source, no server or customer data.
+// Run from the repository root: node tests/journal-v2-regression.cjs
+const fs=require('node:fs');
+const path=require('node:path');
+function run(src,css){
+  let count=0;
+  function check(name,value){if(!value)throw Error("FAIL "+name);count++;}
+  new Function(src);check("complete manage.js parses",true);
+  function range(a,b){const x=src.indexOf(a),y=src.indexOf(b,x+1);if(x<0||y<0)throw Error("Missing code range "+a);return src.slice(x,y);}
+  const env={v2:true,scale:15};
+  const S={items:{},date:"2026-12-20",ui:{compact:false},dirs:[{cat:"Массаж"},{cat:"Солярий"}],meta:{specialists:["А","Б","Солярий синий","Солярий оранжевый"]}};
+  const factory=new Function("S","env",`
+    var WORK_START=10,WORK_END=21,SOL_DIR='Солярий',SOL_SPECS=['Солярий синий','Солярий оранжевый'];
+    function journalV2(){return env.v2;}
+    function todayStr(){return '2026-12-13';}
+    function t2m(t){var p=t.split(':');return +p[0]*60 + +p[1];}
+    function hh(){return env.v2?1800/env.scale:64;}
+    function dirInList(d){return S.dirs.some(function(x){return x.cat===d;});}
+    function specInList(s){return !!s&&S.meta.specialists.indexOf(s)>=0;}
+    function dirTint(){return 'rose';}
+    function esc(s){return String(s==null?'':s);}
+    function svcLine(it){return it.service||'';}
+    ${range("function statusOf(it){","function openCard(")}
+    ${range("function journalOverlap(items){","function nowLine(")}
+    ${range("function evHtml(it,","function renderDay(")}
+    return {journalCanMove,journalDropStart,journalFits,freeSlots,journalTargetSpec,journalDurations,journalOverlap,evHtml};
+  `);
+  const a=factory(S,env);
+  const item={date:S.date,spec:"А",dir:"Массаж",start:"10:00",end:"10:20",status:"planned",service:"Массаж"};
+  S.items={x:item,y:{...item,start:"10:30",end:"11:00"},z:{...item,start:"11:00",end:"12:00",state:"canceled"},w:{...item,start:"12:00",end:"13:00",spec:"Б"}};
+  let slots=a.freeSlots("А",S.date,5,"x");
+  check("exclude current",slots.includes(600)&&slots.includes(615));
+  check("other booking remains busy",!slots.includes(630)&&!slots.includes(655));
+  check("half-open endpoints",slots.includes(625)&&slots.includes(660));
+  check("cancelled and other specialist ignored",slots.includes(665)&&slots.includes(720));
+  check("5 minute slots",slots.includes(605)&&slots.includes(1255));
+  check("all day beyond first 24",slots.length>24);
+  check("new booking includes existing appointment",!a.freeSlots("А",S.date,5,"").includes(600));
+  check("invalid duration",a.freeSlots("А",S.date,0).length===0&&a.freeSlots("А",S.date,661).length===0);
+  check("no specialist",a.freeSlots("",S.date,5).length===0);
+  env.v2=false;slots=a.freeSlots("А",S.date,5,"x");
+  check("legacy 15min and cap",slots.length===24&&slots.every(m=>m%15===0)&&!slots.includes(600));
+  env.v2=true;
+  check("planned draggable",a.journalCanMove(item));
+  for(const [name,props] of Object.entries({paid:{amount:100,pay:"cash"},amount:{amount:0},reward:{reward:0},pay:{pay:"sbp"},done:{done:1},cancel:{state:"canceled"},noshow:{state:"noshow"},deleted:{deleted:1},otherDay:{date:"2026-12-21"}}))check("protected "+name,!a.journalCanMove({...item,...props}));
+  check("drop normal",a.journalDropStart(60,77)===675);
+  check("drop before open",a.journalDropStart(60,-100)===600);
+  check("drop after close",a.journalDropStart(60,900)===1200);
+  check("7 min solarium aligns",a.journalDropStart(7,900)===1250);
+  check("5 min final slot",a.journalDropStart(5,900)===1255);
+  check("invalid drop",a.journalDropStart(0,0)===null&&a.journalDropStart(661,0)===null&&a.journalDropStart(5,NaN)===null);
+  check("valid duration bounds",a.journalFits("20:55",5)&&a.journalFits("10:00",660)&&a.journalFits("20:50",7));
+  check("reject clipping",!a.journalFits("20:55",7)&&!a.journalFits("09:55",5)&&!a.journalFits("20:99",1)&&!a.journalFits("10:00",0));
+  const sol={spec:"Солярий синий",dir:"Солярий"};
+  check("valid specialist",a.journalTargetSpec(item,"Б",false)==="Б");
+  check("same specialist",a.journalTargetSpec(item,"А",false)==="А");
+  check("no implicit unassignment",a.journalTargetSpec(item,"__nospec__",false)===null);
+  check("unknown specialist rejected",a.journalTargetSpec(item,"unknown",false)===null);
+  check("non-solarium to cabin rejected",a.journalTargetSpec(item,"Солярий синий",false)===null);
+  check("cross-cabin requires explicit card edit",a.journalTargetSpec(sol,"Солярий оранжевый",false)===null);
+  check("solarium to normal specialist rejected",a.journalTargetSpec(sol,"Б",false)===null);
+  check("same cabin allowed",a.journalTargetSpec(sol,"Солярий синий",false)==="Солярий синий");
+  check("same category",a.journalTargetSpec(item,"Массаж",true)==="А");
+  check("different category rejected",a.journalTargetSpec(item,"Солярий",true)===null);
+  check("archived category",a.journalTargetSpec({...item,dir:"архив"},"__other__",true)==="А");
+  check("archived specialist",a.journalTargetSpec({...item,spec:"Архив"},"__nospec__",false)==="Архив");
+  check("empty specialist rejected",a.journalTargetSpec({...item,spec:""},"Б",false)===null);
+  const ds=a.journalDurations("Массаж",17);
+  check("duration grid and preserved imported time",ds[0]===5&&ds.at(-1)===660&&ds.includes(17)&&ds.includes(45));
+  check("no duplicate imported duration",ds.filter(d=>d===17).length===1);
+  check("solarium duration range",a.journalDurations("Солярий",10).length===30);
+  check("solarium one-minute granularity",a.journalDurations("Солярий",7).includes(7));
+  check("preserve historic solarium duration",a.journalDurations("Солярий",35).at(-1)===35);
+  check("all service durations",a.journalDurations("Массаж",0).length===132);
+  const xs=[{...item,id:"a",start:"10:00",end:"10:30"},{...item,id:"b",start:"10:10",end:"10:40"},{...item,id:"c",start:"10:30",end:"11:00"},{...item,id:"d",start:"11:00",end:"11:30"}];
+  const layout=a.journalOverlap(xs);
+  check("connected overlap group",layout.slice(0,3).every(l=>l.cols===2));
+  check("adjacent group independent",layout[3].cols===1&&layout[3].col===0);
+  check("original bookings unchanged",xs.every(x=>!("col" in x)));
+  const nested=a.journalOverlap(xs.slice(0,2).concat({...item,start:"10:15",end:"10:20"}));
+  check("three lanes",nested.every(l=>l.cols===3)&&new Set(nested.map(l=>l.col)).size===3);
+  for(const scale of [5,10,15,30]){
+    env.scale=scale;
+    for(const dur of [1,5,7,30,60]){
+      const mins=600+dur;const end=String(Math.floor(mins/60)).padStart(2,"0")+":"+String(mins%60).padStart(2,"0");
+      const card=a.evHtml({...item,end},false,"",false);
+      const h=Number(card.match(/height:([\d.]+)px/)[1]);
+      check("card height "+scale+"/"+dur,Math.abs(h-Math.max(1,dur/60*(1800/scale)-1))<1e-8);
+    }
+  }
+  env.v2=false;
+  check("legacy min card height",a.evHtml({...item,end:"10:01"},false,"",false).includes("height:24px"));
+  check("desktop scroll rule",css.includes("#klioManage .journal-v2{overflow-x:auto}"));
+  check("grid minimum column width",css.includes(".journal-v2 .mng-gcol{min-width:150px}"));
+  check("short card has no vertical padding",css.includes("padding:0 6px;min-height:0"));
+  check("hour lines start on hour",css.includes(".mng-slot.hour{border-bottom:0;border-top:1px"));
+  check("legacy opt-in gate",src.includes("journal=legacy")&&src.includes("journal=v2"));
+  return count;
+}
+const root=path.resolve(__dirname,'..');
+const n=run(fs.readFileSync(path.join(root,'manage/manage.js'),'utf8'),fs.readFileSync(path.join(root,'manage/manage.css'),'utf8'));
+console.log('PASS: '+n+' JOURNAL-01 assertions');

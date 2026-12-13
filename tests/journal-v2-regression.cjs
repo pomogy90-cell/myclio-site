@@ -27,12 +27,26 @@ function run(src,css){
     ${range("function journalOverlap(items){","function nowLine(")}
     ${range("function journalGrabOffset(","function journalClearPreview(")}
     ${range("function evHtml(it,","function renderDay(")}
-    return {journalCanMove,journalDropStart,journalFits,freeSlots,journalTargetSpec,journalDurations,journalOverlap,evHtml,journalSlotStarts,journalAxisMinutes,journalAxisHtml,journalPrefill,journalGrabOffset,journalDragStartMinute,journalHoverMinute};
+    return {journalRecordCurrent,journalCanMove,journalDropStart,journalFits,freeSlots,journalTargetSpec,journalDurations,journalOverlap,evHtml,journalSlotStarts,journalAxisMinutes,journalAxisHtml,journalPrefill,journalGrabOffset,journalDragStartMinute,journalHoverMinute};
   `);
   const a=factory(S,env);
   const item={date:S.date,spec:"А",dir:"Массаж",start:"10:00",end:"10:20",status:"planned",service:"Массаж"};
   S.items={x:item,y:{...item,start:"10:30",end:"11:00"},z:{...item,start:"11:00",end:"12:00",state:"canceled"},w:{...item,start:"12:00",end:"13:00",spec:"Б"}};
   let slots=a.freeSlots("А",S.date,5,"x");
+  const record={id:"b1",v:12};
+  check("current record can be edited",a.journalRecordCurrent(record,{...record}));
+  check("numeric string version is compatible",a.journalRecordCurrent(record,{id:"b1",v:"12"}));
+  check("updated record cannot be overwritten",!a.journalRecordCurrent(record,{id:"b1",v:13}));
+  check("older version is not current",!a.journalRecordCurrent(record,{id:"b1",v:11}));
+  check("different record rejected",!a.journalRecordCurrent(record,{id:"b2",v:12}));
+  check("deleted record rejected",!a.journalRecordCurrent(record,{...record,deleted:true}));
+  check("missing record rejected",!a.journalRecordCurrent(record,undefined));
+  check("missing version rejected",!a.journalRecordCurrent(record,{id:"b1"}));
+  check("invalid version rejected",!a.journalRecordCurrent({id:"b1",v:"invalid"},{id:"b1",v:"invalid"}));
+  check("save is guarded against stale booking",src.includes("if(!journalBeforeWrite())return;")&&src.includes("!journalRecordCurrent(it,S.items[it.id])"));
+  check("duplicate write guarded",src.includes("modal.dataset.saving==='1'"));
+  check("poll only refreshes current card on its own change",src.includes("changed.some(function(it){return String(it.id)===modal.dataset.bid;})"));
+  check("failed write clears pending flag",src.includes("delete modal.dataset.saving"));
   check("exclude current",slots.includes(600)&&slots.includes(615));
   check("other booking remains busy",!slots.includes(630)&&!slots.includes(655));
   check("half-open endpoints",slots.includes(625)&&slots.includes(660));

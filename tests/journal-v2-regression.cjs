@@ -24,12 +24,16 @@ function run(src,css){
     function esc(s){return String(s==null?'':s);}
     function svcLine(it){return it.service||'';}
     ${range("function journalLegacyUrl(","var journalScale=15;")}
+    function p2(n){return String(n).padStart(2,"0");}
+    ${range("function addDays(d, n){","function t2m(t)")}
+    ${range("function weekStart(d){","function miniCalPick(")}
+    ${range("function journalMonthShift(","var journalSideMonth=")}
     ${range("function statusOf(it){","function openCard(")}
     ${range("function journalOverlap(items){","function journalTick(")}
     ${range("function journalGrabOffset(","function journalClearPreview(")}
     ${range("function journalResources(","function visSpecs(")}
     ${range("function evHtml(it,","function renderDay(")}
-    return {journalLegacyUrl,journalScaleScroll,journalRecordCurrent,journalCanMove,journalDropStart,journalFits,freeSlots,journalTargetSpec,journalDurations,journalOverlap,evHtml,journalSlotStarts,journalAxisMinutes,journalAxisHtml,journalPrefill,journalGrabOffset,journalDragStartMinute,journalHoverMinute,journalNowOffset,journalResources,journalHeader};
+    return {journalLegacyUrl,journalScaleScroll,journalRecordCurrent,journalCanMove,journalDropStart,journalFits,freeSlots,journalTargetSpec,journalDurations,journalOverlap,evHtml,journalSlotStarts,journalAxisMinutes,journalAxisHtml,journalPrefill,journalGrabOffset,journalDragStartMinute,journalHoverMinute,journalNowOffset,journalResources,journalHeader,journalMonthShift,journalMonthDays,journalDayCounts};
   `);
   const a=factory(S,env);
   const item={date:S.date,spec:"А",dir:"Массаж",start:"10:00",end:"10:20",status:"planned",service:"Массаж"};
@@ -72,6 +76,18 @@ function run(src,css){
   check("current line absent after closing",a.journalNowOffset("2026-12-13",new Date(2026,11,13,21))===null);
   check("clock updates without rendering grid",src.includes("journalTick();")&&src.includes("line.style.top=offset+'px'"));
   check("resource avatar reference geometry",css.includes(".journal-avatar{width:40px;height:40px"));
+  check("calendar year rollover",a.journalMonthShift("2026-12-13",1)==="2027-01-01"&&a.journalMonthShift("2027-01-05",-1)==="2026-12-01");
+  const leap=a.journalMonthDays("2024-02-13");
+  check("mini calendar includes leap day",leap.includes("2024-02-29"));
+  check("mini calendar begins Monday",new Date(leap[0]+"T12:00:00").getDay()===1);
+  check("mini calendar six complete weeks",leap.length===42&&new Set(leap).size===42);
+  const c=a.journalDayCounts({a:{...item},b:{...item,state:"canceled"},c:{...item,deleted:true},d:{...item,date:"2026-12-19"},e:{...item,state:"noshow"}},S.date);
+  check("day summary excludes deleted and other days",c.total===3);
+  check("day summary counts status independently",c.planned===1&&c.canceled===1&&c.noshow===1);
+  check("sidebar shown only on new journal",src.includes("journalV2()?journalDayLayout():renderDay()"));
+  const cv=a.evHtml({...item,client:"TEST CLIENT",service:"TEST SERVICE"},false,"",false);
+  check("reference card time duration and client before service",cv.includes("journal-card-duration")&&cv.includes("20 мин")&&cv.indexOf("TEST CLIENT</b>")<cv.indexOf("TEST SERVICE</small>"));
+  check("sidebar reference width and mobile adaptation",css.includes(".journal-side{flex:0 0 340px")&&css.includes("@media(max-width:1280px)")&&css.includes(".journal-layout.side-open{flex-direction:column}"));
   check("current record can be edited",a.journalRecordCurrent(record,{...record}));
   check("numeric string version is compatible",a.journalRecordCurrent(record,{id:"b1",v:"12"}));
   check("updated record cannot be overwritten",!a.journalRecordCurrent(record,{id:"b1",v:13}));

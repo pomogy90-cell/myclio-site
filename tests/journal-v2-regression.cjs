@@ -23,17 +23,36 @@ function run(src,css){
     function dirTint(){return 'rose';}
     function esc(s){return String(s==null?'':s);}
     function svcLine(it){return it.service||'';}
+    ${range("function journalLegacyUrl(","var journalScale=15;")}
     ${range("function statusOf(it){","function openCard(")}
     ${range("function journalOverlap(items){","function nowLine(")}
     ${range("function journalGrabOffset(","function journalClearPreview(")}
     ${range("function evHtml(it,","function renderDay(")}
-    return {journalRecordCurrent,journalCanMove,journalDropStart,journalFits,freeSlots,journalTargetSpec,journalDurations,journalOverlap,evHtml,journalSlotStarts,journalAxisMinutes,journalAxisHtml,journalPrefill,journalGrabOffset,journalDragStartMinute,journalHoverMinute};
+    return {journalLegacyUrl,journalScaleScroll,journalRecordCurrent,journalCanMove,journalDropStart,journalFits,freeSlots,journalTargetSpec,journalDurations,journalOverlap,evHtml,journalSlotStarts,journalAxisMinutes,journalAxisHtml,journalPrefill,journalGrabOffset,journalDragStartMinute,journalHoverMinute};
   `);
   const a=factory(S,env);
   const item={date:S.date,spec:"А",dir:"Массаж",start:"10:00",end:"10:20",status:"planned",service:"Массаж"};
   S.items={x:item,y:{...item,start:"10:30",end:"11:00"},z:{...item,start:"11:00",end:"12:00",state:"canceled"},w:{...item,start:"12:00",end:"13:00",spec:"Б"}};
   let slots=a.freeSlots("А",S.date,5,"x");
   const record={id:"b1",v:12};
+  const gate=new Function("S","location",range("function journalV2(){","function journalLegacyUrl(")+";return journalV2();");
+  check("v2 enabled only by opt-in",gate({panel:true},{search:"?journal=v2"}));
+  check("default remains legacy",!gate({panel:true},{search:""}));
+  check("explicit rollback disables v2",!gate({panel:true},{search:"?journal=legacy"}));
+  check("rollback overrides duplicated opt-in",!gate({panel:true},{search:"?journal=v2&journal=legacy"}));
+  check("employee app cannot activate v2",!gate({panel:false},{search:"?journal=v2"}));
+  const rollback=new URL(a.journalLegacyUrl("https://example.test/admin?journal=v2&journal=v2&tab=calendar#anchor"));
+  check("rollback stays on same origin and path",rollback.origin==="https://example.test"&&rollback.pathname==="/admin");
+  check("rollback preserves unrelated parameters",rollback.searchParams.get("tab")==="calendar"&&rollback.hash==="#anchor");
+  check("rollback removes duplicate flags",rollback.searchParams.getAll("journal").join(",")==="legacy");
+  check("rollback result actually disables v2",!gate({panel:true},{search:rollback.search}));
+  check("rollback button is opt-in only",src.includes("if(journalV2())h+=")&&src.includes('id="journalLegacy"'));
+  check("rollback does not reload normally",src.includes("history.replaceState(history.state,'',journalLegacyUrl(location.href))"));
+  check("rollback protects open cards",src.includes("S.dirty||root.querySelector('#mngOvl,.journal-slot-overlay')"));
+  check("zoom in keeps visible time",a.journalScaleScroll(240,15,5)===720);
+  check("zoom out keeps visible time",a.journalScaleScroll(720,5,30)===120);
+  check("invalid scale is safe",a.journalScaleScroll(100,0,15)===0&&a.journalScaleScroll(NaN,5,15)===0);
+  check("negative scroll clamps",a.journalScaleScroll(-20,5,10)===0);
   check("current record can be edited",a.journalRecordCurrent(record,{...record}));
   check("numeric string version is compatible",a.journalRecordCurrent(record,{id:"b1",v:"12"}));
   check("updated record cannot be overwritten",!a.journalRecordCurrent(record,{id:"b1",v:13}));

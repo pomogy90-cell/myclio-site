@@ -746,7 +746,7 @@ function evHtml(it, narrow, posStyle, showSpec){
   if ((narrow || cmp) && it.services && it.services.length > 1) sv = it.services[0] + ' +' + (it.services.length - 1);
   var dkb = (it.src === 'dikidi') ? '<span class="dkb" title="Импортировано из DIKIDI">D</span>' : '';
   var wrn = (it.needinfo && it.needinfo.length) ? '<span class="dkb dk-w" title="Требуется уточнение данных">!</span>' : '';
-  return '<div class="mng-ev st-' + st + tint + (cmp ? ' diminfo' : '') + '" data-bid="' + it.id + '" style="' + pos + 'top:' + ((t2m(it.start) - WORK_START*60)/60*hh()) + 'px;height:' + Math.max(24, (t2m(it.end)-t2m(it.start))/60*hh() - 3) + 'px">' +
+  return '<div class="mng-ev st-' + st + tint + (cmp ? ' diminfo' : '') + '" data-bid="' + it.id + '" style="' + pos + 'top:' + ((t2m(it.start) - WORK_START*60)/60*hh()) + 'px;height:' + Math.max(journalV2()?2:24, (t2m(it.end)-t2m(it.start))/60*hh() - (journalV2()?1:3)) + 'px">' +
     ico + '<span class="t">' + esc(it.start) + '–' + esc(it.end) + '</span>' + dkb + wrn + ' <b>' + esc(sv) + '</b>' +
     (narrow || cmp ? '' : '<small>' + esc(it.client) + sub + '</small>') +
     '</div>';
@@ -820,7 +820,7 @@ function renderDay(){
         var r = c.getBoundingClientRect();
         var st2 = journalV2() ? 5 : (+S.ui.step || 15);
         var mins = WORK_START*60 + Math.round(((e.clientY - r.top) / hh() * 60) / st2) * st2;
-        mins = Math.max(WORK_START*60, Math.min(WORK_END*60 - 30, mins));
+        mins = Math.max(WORK_START*60, Math.min(WORK_END*60 - (journalV2()?5:30), mins));
         var pre = {date:S.date, start:m2t(mins), end:m2t(Math.min(mins+60, WORK_END*60))};
         if ((S.ui.groupBy !== 'spec') && S.dirs.length) {
           if (c.dataset.col !== '__other__') pre.dir = c.dataset.col;

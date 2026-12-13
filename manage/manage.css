@@ -531,3 +531,18 @@ border-radius:14px;padding:11px 13px;align-items:flex-start}
 #klioManage .journal-v2 .mng-now::before{content:none}
 #klioManage .journal-v2 .journal-right{left:auto;right:0;border-left:1px solid var(--line2);border-right:0}
 @media(max-width:600px){#klioManage .journal-v2 .mng-gtime{width:58px}#klioManage .journal-v2 .journal-right{position:relative;right:auto}}
+
+/* Journal v2: dual axes and quick-start chooser; the legacy grid is unchanged. */
+#klioManage .journal-v2 .journal-axis{position:relative}
+#klioManage .journal-v2 .journal-axis-label{position:absolute;left:0;right:0;text-align:center;transform:translateY(-50%);font-size:13px;font-weight:700;color:var(--mut);line-height:16px;pointer-events:none}
+#klioManage .journal-v2 .journal-axis-label.minor{font-size:11px;font-weight:400;opacity:.78}
+#klioManage .journal-v2 .journal-axis-label.first{transform:none}
+#klioManage .journal-v2 .journal-axis-label.last{transform:translateY(-100%)}
+#klioManage .journal-slot-overlay{position:fixed;inset:0;z-index:10000;background:rgba(46,39,33,.12)}
+#klioManage .journal-slot-pop{position:absolute;width:min(254px,calc(100% - 16px));background:var(--card);border:1px solid var(--line2);border-radius:10px;padding:12px;box-shadow:0 12px 32px rgba(46,39,33,.22);color:var(--text)}
+#klioManage .journal-slot-title{display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:700;margin-bottom:8px}
+#klioManage .journal-slot-close{border:0;background:transparent;color:var(--mut);font-size:22px;line-height:28px;width:32px}
+#klioManage .journal-slot-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-bottom:10px}
+#klioManage .journal-slot-options button{min-height:36px;border:1px solid var(--line);border-radius:6px;color:var(--text);background:var(--card2);font-size:12px;font-weight:700}
+#klioManage .journal-slot-options button[aria-pressed=true]{background:var(--wine);color:#fff;border-color:var(--wine)}
+#klioManage .journal-slot-new{width:100%}

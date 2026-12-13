@@ -25,8 +25,9 @@ function run(src,css){
     function svcLine(it){return it.service||'';}
     ${range("function statusOf(it){","function openCard(")}
     ${range("function journalOverlap(items){","function nowLine(")}
+    ${range("function journalGrabOffset(","function journalClearPreview(")}
     ${range("function evHtml(it,","function renderDay(")}
-    return {journalCanMove,journalDropStart,journalFits,freeSlots,journalTargetSpec,journalDurations,journalOverlap,evHtml,journalSlotStarts,journalAxisMinutes,journalAxisHtml,journalPrefill};
+    return {journalCanMove,journalDropStart,journalFits,freeSlots,journalTargetSpec,journalDurations,journalOverlap,evHtml,journalSlotStarts,journalAxisMinutes,journalAxisHtml,journalPrefill,journalGrabOffset,journalDragStartMinute,journalHoverMinute};
   `);
   const a=factory(S,env);
   const item={date:S.date,spec:"А",dir:"Массаж",start:"10:00",end:"10:20",status:"planned",service:"Массаж"};
@@ -104,6 +105,18 @@ function run(src,css){
     check("first cell "+scale,a.journalSlotStarts(0,scale).every((m,i)=>m===600+i*5));
     check("exact cell boundary "+scale,a.journalSlotStarts(scale,scale)[0]===600+scale);
   }
+  check("grab midpoint converts to minutes",a.journalGrabOffset(140,100,80,2)===20);
+  check("grab before card clamps",a.journalGrabOffset(90,100,80,2)===0);
+  check("grab beyond card clamps",a.journalGrabOffset(190,100,80,2)===40);
+  check("invalid geometry safe",a.journalGrabOffset(130,100,80,0)===0);
+  check("drag offset preserves grab",a.journalDragStartMinute(60,125,20)===705);
+  check("drag cannot start before opening",a.journalDragStartMinute(60,10,20)===600);
+  check("drag cannot end after closing",a.journalDragStartMinute(60,660,0)===1200);
+  check("invalid drag offset rejected",a.journalDragStartMinute(60,125,61)===null);
+  check("hover selects exact cell",a.journalHoverMinute(29.9,15)===615);
+  check("hover outside day rejected",a.journalHoverMinute(660,15)===null);
+  check("stale drag guarded",src.includes("drag.start!==it.start")&&src.includes("drag.end!==it.end")&&src.includes("drag.spec!==it.spec"));
+  check("drag preview is non-interactive",css.includes(".journal-drag-preview{position:absolute")&&css.includes("pointer-events:none"));
   check("invalid slots rejected",[-1,660,Infinity,NaN].every(x=>a.journalSlotStarts(x,15).length===0)&&a.journalSlotStarts(30,7).length===0);
   check("quick slot starts at floor, not nearest",a.journalSlotStarts(29.9,15).join(',')==='615,620,625');
   check("prefill selected specialist",a.journalPrefill("А",false,625).spec==="А"&&a.journalPrefill("А",false,625).start==="10:25");

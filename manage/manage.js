@@ -875,13 +875,13 @@ function bindGrid(){
     col.ondrop=function(e){
       e.preventDefault();e.stopPropagation();
       var id=e.dataTransfer.getData('text/plain'),it=S.items[id];
-      if(!it || it.deleted || it.done || it.state || it.date!==S.date)return;
+      if(!journalCanMove(it))return;
       var byDir=(S.ui.groupBy!=='spec')&&S.dirs.length;
       if(byDir && col.dataset.col!==it.dir)return;
       var dur=t2m(it.end)-t2m(it.start);
       if(!(dur>0&&dur<=(WORK_END-WORK_START)*60))return;
-      var m=WORK_START*60+Math.round((e.clientY-col.getBoundingClientRect().top)/hh()*12)*5;
-      m=Math.max(WORK_START*60,Math.min(WORK_END*60-dur,m));
+      var m=journalDropStart(dur,(e.clientY-col.getBoundingClientRect().top)/hh()*60);
+      if(m===null)return;
       openCard(id);
       var edit=document.getElementById('mcEditBtn'),start=document.getElementById('mcStart'),spec=document.getElementById('mcSpec');
       if(!edit||!start)return;
@@ -897,8 +897,8 @@ function bindGrid(){
   Array.prototype.forEach.call(root.querySelectorAll('.mng-ev'), function(ev){
     ev.onclick = function(e){ e.stopPropagation(); openCard(ev.dataset.bid); };
     if (journalV2()) {
-      ev.draggable=true;
-      ev.ondragstart=function(e){e.dataTransfer.setData('text/plain',ev.dataset.bid);e.dataTransfer.effectAllowed='move';};
+      ev.draggable=journalCanMove(S.items[ev.dataset.bid]);
+      ev.ondragstart=function(e){if(!journalCanMove(S.items[ev.dataset.bid])){e.preventDefault();return;}e.dataTransfer.setData('text/plain',ev.dataset.bid);e.dataTransfer.effectAllowed='move';};
     }
   });
 }
@@ -1185,24 +1185,37 @@ function statusOf(it){
   if (it.done) return 'service';
   return 'planned';
 }
-function freeSlots(spec, date, dur){
+function journalCanMove(it){
+  return !!it && !it.deleted && !it.state && !it.done && it.date===S.date && statusOf(it)==='planned' && it.amount==null && it.reward==null && !it.pay;
+}
+function journalDropStart(dur, offset){
+  if(!Number.isFinite(dur)||dur<=0||dur>(WORK_END-WORK_START)*60||!Number.isFinite(offset))return null;
+  var last=WORK_START*60+Math.floor(((WORK_END-WORK_START)*60-dur)/5)*5;
+  return Math.max(WORK_START*60,Math.min(last,WORK_START*60+Math.round(offset/5)*5));
+}
+function journalFits(start,dur){
+  return typeof start==='string' && /^\d{2}:\d{2}$/.test(start) && +start.slice(3)<60 && Number.isInteger(dur) && dur>0 && t2m(start)>=WORK_START*60 && t2m(start)+dur<=WORK_END*60;
+}
+function freeSlots(spec, date, dur, excludeId){
   if (!spec || !date) return [];
+  var v2=journalV2();
+  if(v2 && (!Number.isInteger(dur)||dur<=0||dur>(WORK_END-WORK_START)*60))return [];
   var busy = [];
   Object.keys(S.items).forEach(function(id){
     var it = S.items[id];
-    if (it.deleted || it.state) return;
+    if (it.deleted || it.state || (v2 && excludeId && String(id)===String(excludeId))) return;
     if (it.date !== date || it.spec !== spec) return;
     busy.push([t2m(it.start), t2m(it.end)]);
   });
   var out = [];
   var nowM = null;
   if (date === todayStr()) { var nw = new Date(); nowM = nw.getHours()*60 + nw.getMinutes() + 10; }
-  for (var m = WORK_START*60; m + dur <= WORK_END*60; m += 15) {
+  for (var m = WORK_START*60; m + dur <= WORK_END*60; m += v2?5:15) {
     if (nowM !== null && m < nowM) continue;
     var clash = false;
     for (var b = 0; b < busy.length; b++) if (m < busy[b][1] && m + dur > busy[b][0]) { clash = true; break; }
     if (!clash) out.push(m);
-    if (out.length >= 24) break;
+    if (!v2 && out.length >= 24) break;
   }
   return out;
 }
@@ -1403,7 +1416,7 @@ function openCard(bid, soft, prefill){
     if ($('mcEdit').style.display === 'none') { box.innerHTML = ''; return; }
     var dur = +$('mcDur').value || 60;
     if (!$('mcSpec').value) { box.innerHTML = '<div class="fr-t" style="color:var(--mut);font-size:12.5px;margin-top:8px">Специалист не выбран — запись можно сохранить и без него (например, солярий). Свободные окна считаются после выбора специалиста.</div>'; return; }
-    var slots = freeSlots($('mcSpec').value, $('mcDate').value, dur);
+    var slots = freeSlots($('mcSpec').value, $('mcDate').value, dur, it.id);
     if (!slots.length) { box.innerHTML = '<div class="fr-t" style="color:var(--mut);font-size:12.5px;margin-top:8px">Свободных окон на ' + dur + ' мин у этого специалиста нет.</div>'; return; }
     box.innerHTML = '<div class="fr-t">Свободные окна · ' + dur + ' мин</div><div class="fr-c">' +
       slots.map(function(m){ var t = m2t(m); return '<button type="button" class="mng-fchip' + ($('mcStart').value===t?' on':'') + '" data-t="' + t + '">' + t + '</button>'; }).join('') + '</div>';
@@ -1468,13 +1481,13 @@ function openCard(bid, soft, prefill){
     var editVisible = $('mcEdit').style.display !== 'none';
     var start = editVisible ? $('mcStart').value : it.start;
     var dur = editVisible ? +$('mcDur').value : (t2m(it.end) - t2m(it.start));
-    var endM = t2m(start) + dur; if (endM > WORK_END*60) endM = WORK_END*60;
+    var endM = t2m(start) + dur; if (!journalV2() && endM > WORK_END*60) endM = WORK_END*60;
     var payEl = ovl.querySelector('input[name="mcPay"]:checked');
     var svcs = editVisible ? svcNames() : ((it.services && it.services.length) ? it.services.slice() : (it.service ? [it.service] : []));
     return {
       id: it.id,
       date: editVisible ? $('mcDate').value : it.date,
-      start: start, end: m2t(endM),
+      start: start, end: journalV2() && !editVisible ? it.end : m2t(endM),
       client: editVisible ? $('mcClient').value.trim() : it.client,
       phone: editVisible ? $('mcPhone').value.trim() : it.phone,
       dir: editVisible ? $('mcDir').value : it.dir,
@@ -1490,6 +1503,7 @@ function openCard(bid, soft, prefill){
     };
   }
   function doSave(extra){
+    if(journalV2() && $('mcEdit').style.display !== 'none' && !journalFits($('mcStart').value,+$('mcDur').value)){toast('Запись должна полностью помещаться в рабочий день (10:00–21:00)');return;}
     var data = collect();
     if (extra) for (var k in extra) data[k] = extra[k];
     data.action = 'save';

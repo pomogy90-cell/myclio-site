@@ -328,7 +328,18 @@ function poll(){
       refreshViews();
       updateBadges();
       var modal = document.getElementById('mngCardModal');
-      if (modal && !S.dirty && modal.dataset.bid && S.items[modal.dataset.bid]) openCard(modal.dataset.bid, true);
+      if(journalV2()){
+        if(modal&&modal.dataset.bid&&changed.some(function(it){return String(it.id)===modal.dataset.bid;})){
+          if(S.dirty||modal.dataset.saving==='1'){
+            modal.dataset.stale='1';
+          }else if(S.items[modal.dataset.bid]){
+            openCard(modal.dataset.bid,true);
+          }else{
+            var overlay=document.getElementById('mngOvl');if(overlay)overlay.remove();
+            toast('Запись удалена другим пользователем');
+          }
+        }
+      }else if (modal && !S.dirty && modal.dataset.bid && S.items[modal.dataset.bid]) openCard(modal.dataset.bid, true);
     }
   }).catch(function(){});
   /* лента событий: бейджи колокольчика и заявок */
@@ -1325,6 +1336,9 @@ function journalDurations(dir,cur){
   if(Number.isInteger(cur)&&cur>0&&out.indexOf(cur)<0){out.push(cur);out.sort(function(a,b){return a-b;});}
   return out;
 }
+function journalRecordCurrent(original,current){
+  return !!original&&!!current&&!current.deleted&&String(original.id)===String(current.id)&&Number.isFinite(Number(original.v))&&original.v!=null&&current.v!=null&&Number(original.v)===Number(current.v);
+}
 function journalCanMove(it){
   return !!it && !it.deleted && !it.state && !it.done && it.date===S.date && statusOf(it)==='planned' && it.amount==null && it.reward==null && !it.pay;
 }
@@ -1650,13 +1664,25 @@ function openCard(bid, soft, prefill){
       state: it.state || ''
     };
   }
+  function journalBeforeWrite(){
+    if(!journalV2())return true;
+    var modal=ovl.querySelector('#mngCardModal');
+    if(!ovl.isConnected||!modal||modal.dataset.saving==='1')return false;
+    if(!isNew&&(modal.dataset.stale==='1'||!journalRecordCurrent(it,S.items[it.id]))){
+      toast('Запись уже изменена или удалена. Закройте карточку и откройте её заново.');
+      return false;
+    }
+    return true;
+  }
   function doSave(extra){
+    if(!journalBeforeWrite())return;
     if(journalV2() && $('mcEdit').style.display !== 'none' && !journalFits($('mcStart').value,+$('mcDur').value)){toast('Запись должна полностью помещаться в рабочий день (10:00–21:00)');return;}
     var data = collect();
     if (extra) for (var k in extra) data[k] = extra[k];
     data.action = 'save';
     if (!data.service) { toast('Укажите услугу'); return; }
     $('mcSave').disabled = true;
+    if(journalV2())ovl.querySelector('#mngCardModal').dataset.saving='1';
     api(null, data).then(function(j){
       S.version = j.version;
       S.items[j.item.id] = j.item;
@@ -1665,7 +1691,8 @@ function openCard(bid, soft, prefill){
       ovl.remove(); /* 28.11-В16: после «Сохранить» карточка закрывается */
       toast(extra && extra.state ? 'Готово' : 'Сохранено');
     }).catch(function(e){
-      $('mcSave').disabled = false;
+      var button=ovl.querySelector('#mcSave');if(button)button.disabled=false;
+      var modal=ovl.querySelector('#mngCardModal');if(modal)delete modal.dataset.saving;
       toast(e.msg || 'Не сохранилось');
     });
   }
@@ -1675,7 +1702,9 @@ function openCard(bid, soft, prefill){
   var r2 = $('mcReopen'); if (r2) r2.onclick = function(){ doSave({state:''}); };
   var del = $('mcDel'); if (del) del.onclick = function(){
     askYes('Удаление записи', 'Удалить запись «' + svcLine(it) + ' · ' + dRus(it.date) + ' ' + it.start + '»?\n\nЗапись исчезнет из календаря и баланса у всех участников. Полные сведения и кто удалил — сохранятся в разделе «История».', 'Удалить', function(){
-      api(null, {action:'delete', id:it.id}).then(function(j){ S.version = j.version; delete S.items[it.id]; ovl.remove(); refreshViews(); updateBadges(); toast('Запись удалена'); }).catch(function(e){ toast(e.msg||'Ошибка'); });
+      if(!journalBeforeWrite())return;
+      if(journalV2())ovl.querySelector('#mngCardModal').dataset.saving='1';
+      api(null, {action:'delete', id:it.id}).then(function(j){ S.version = j.version; delete S.items[it.id]; ovl.remove(); refreshViews(); updateBadges(); toast('Запись удалена'); }).catch(function(e){ var modal=ovl.querySelector('#mngCardModal');if(modal)delete modal.dataset.saving;toast(e.msg||'Ошибка'); });
     });
   };
   if (soft !== true) { var md = $('mcDone'); if (md && !isNew) md.focus(); }

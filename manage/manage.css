@@ -546,3 +546,8 @@ border-radius:14px;padding:11px 13px;align-items:flex-start}
 #klioManage .journal-slot-options button{min-height:36px;border:1px solid var(--line);border-radius:6px;color:var(--text);background:var(--card2);font-size:12px;font-weight:700}
 #klioManage .journal-slot-options button[aria-pressed=true]{background:var(--wine);color:#fff;border-color:var(--wine)}
 #klioManage .journal-slot-new{width:100%}
+
+/* Journal v2: read-only slot and drag previews. */
+#klioManage .journal-v2 .journal-hover,#klioManage .journal-v2 .journal-drag-preview{position:absolute;left:1px;right:1px;pointer-events:none;display:flex;align-items:center;justify-content:center;overflow:hidden;font-size:12px;font-weight:600;box-sizing:border-box}
+#klioManage .journal-v2 .journal-hover{z-index:2;background:#eaddcf;color:var(--text);border-radius:3px;opacity:.82}
+#klioManage .journal-v2 .journal-drag-preview{z-index:7;border:2px dashed var(--wine);background:rgba(125,42,53,.13);color:var(--wine);border-radius:5px}

@@ -657,6 +657,7 @@ function bindCalTools(){
   var legacy=document.getElementById('journalLegacy');
   if(legacy)legacy.onclick=function(){
     if(!journalV2())return;
+    if(journalWritePending){toast('Дождитесь сохранения записи перед переключением журнала');return;}
     if(S.dirty||root.querySelector('#mngOvl,.journal-slot-overlay')){toast('Закройте карточку записи перед переключением журнала');return;}
     try{history.replaceState(history.state,'',journalLegacyUrl(location.href));}
     catch(e){location.assign(journalLegacyUrl(location.href));return;}
@@ -1798,6 +1799,7 @@ function openCard(bid, soft, prefill){
     if(!journalV2())return true;
     var modal=ovl.querySelector('#mngCardModal');
     if(!ovl.isConnected||!modal||modal.dataset.saving==='1')return false;
+    if(journalWritePending){toast('Предыдущая операция ещё выполняется');return false;}
     if(!isNew&&(modal.dataset.stale==='1'||!journalRecordCurrent(it,S.items[it.id]))){
       toast('Запись уже изменена или удалена. Закройте карточку и откройте её заново.');
       return false;

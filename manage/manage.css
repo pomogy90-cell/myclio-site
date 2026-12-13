@@ -518,11 +518,16 @@ border-radius:14px;padding:11px 13px;align-items:flex-start}
 .mc-auto{font-size:12px;color:var(--mut);margin-top:9px;font-weight:600}
 
 /* Journal v2: opt-in, scoped to admin day view. */
-#klioManage .journal-v2 .mng-gtime{width:58px}
-#klioManage .journal-v2 .mng-gcol{min-width:145px}
+#klioManage .journal-v2{overflow-x:auto}
+#klioManage .journal-v2 .mng-grid{width:max-content;min-width:100%}
+#klioManage .journal-v2 .mng-gtime{width:75px}
+#klioManage .journal-v2 .mng-gcol{min-width:150px}
 #klioManage .journal-v2 .mng-ghead{height:50px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:5px}
-#klioManage .journal-v2 .mng-slot.minor{border-bottom:1px solid #eee8df}
-#klioManage .journal-v2 .mng-slot.hour{border-bottom:1px solid #d5c9b8}
-#klioManage .journal-v2 .mng-ev{border-radius:5px;padding:4px 6px;box-shadow:none}
+#klioManage .journal-v2 .mng-slot.minor{border-bottom:0;border-top:1px solid #eee8df}
+#klioManage .journal-v2 .mng-slot.hour{border-bottom:0;border-top:1px solid #d5c9b8}
+#klioManage .journal-v2 .mng-ev{border-radius:5px;padding:0 6px;min-height:0;box-shadow:none}
+#klioManage .journal-v2 .mng-gh:nth-child(2) span{top:0}
+#klioManage .journal-v2 .mng-now{height:1px}
+#klioManage .journal-v2 .mng-now::before{content:none}
 #klioManage .journal-v2 .journal-right{left:auto;right:0;border-left:1px solid var(--line2);border-right:0}
-@media(max-width:600px){#klioManage .journal-v2{overflow-x:auto}#klioManage .journal-v2 .mng-grid{width:max-content;min-width:100%}#klioManage .journal-v2 .journal-right{position:relative;right:auto}}
+@media(max-width:600px){#klioManage .journal-v2 .mng-gtime{width:58px}#klioManage .journal-v2 .journal-right{position:relative;right:auto}}

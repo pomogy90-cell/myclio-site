@@ -25,10 +25,11 @@ function run(src,css){
     function svcLine(it){return it.service||'';}
     ${range("function journalLegacyUrl(","var journalScale=15;")}
     ${range("function statusOf(it){","function openCard(")}
-    ${range("function journalOverlap(items){","function nowLine(")}
+    ${range("function journalOverlap(items){","function journalTick(")}
     ${range("function journalGrabOffset(","function journalClearPreview(")}
+    ${range("function journalResources(","function visSpecs(")}
     ${range("function evHtml(it,","function renderDay(")}
-    return {journalLegacyUrl,journalScaleScroll,journalRecordCurrent,journalCanMove,journalDropStart,journalFits,freeSlots,journalTargetSpec,journalDurations,journalOverlap,evHtml,journalSlotStarts,journalAxisMinutes,journalAxisHtml,journalPrefill,journalGrabOffset,journalDragStartMinute,journalHoverMinute};
+    return {journalLegacyUrl,journalScaleScroll,journalRecordCurrent,journalCanMove,journalDropStart,journalFits,freeSlots,journalTargetSpec,journalDurations,journalOverlap,evHtml,journalSlotStarts,journalAxisMinutes,journalAxisHtml,journalPrefill,journalGrabOffset,journalDragStartMinute,journalHoverMinute,journalNowOffset,journalResources,journalHeader};
   `);
   const a=factory(S,env);
   const item={date:S.date,spec:"А",dir:"Массаж",start:"10:00",end:"10:20",status:"planned",service:"Массаж"};
@@ -53,6 +54,24 @@ function run(src,css){
   check("zoom out keeps visible time",a.journalScaleScroll(720,5,30)===120);
   check("invalid scale is safe",a.journalScaleScroll(100,0,15)===0&&a.journalScaleScroll(NaN,5,15)===0);
   check("negative scroll clamps",a.journalScaleScroll(-20,5,10)===0);
+  const resources=["А","Б"];
+  check("both cabins included when salon offers solarium",a.journalResources(resources,true).join(",")==="А,Б,Солярий синий,Солярий оранжевый");
+  check("specialist metadata not mutated",resources.join(",")==="А,Б");
+  check("existing cabin not duplicated",a.journalResources(["А","Солярий синий"],true).length===3);
+  check("no cabins added without configured service",a.journalResources(resources,false).length===2);
+  check("resource header contains name and avatar",a.journalHeader("Анна").includes('journal-avatar')&&a.journalHeader("Анна").includes('Анна'));
+  check("unknown resource header readable",a.journalHeader("__nospec__").includes("Без мастера"));
+  for(const scale of [5,10,15,30]){
+    env.scale=scale;
+    const d=new Date(2026,11,13,10,30,30);
+    check("current line advances with seconds "+scale,Math.abs(a.journalNowOffset("2026-12-13",d)-30.5*30/scale)<1e-8);
+  }
+  env.scale=15;
+  check("current line absent on other day",a.journalNowOffset("2026-12-14",new Date(2026,11,13,12))===null);
+  check("current line absent before opening",a.journalNowOffset("2026-12-13",new Date(2026,11,13,9,59))===null);
+  check("current line absent after closing",a.journalNowOffset("2026-12-13",new Date(2026,11,13,21))===null);
+  check("clock updates without rendering grid",src.includes("journalTick();")&&src.includes("line.style.top=offset+'px'"));
+  check("resource avatar reference geometry",css.includes(".journal-avatar{width:40px;height:40px"));
   check("current record can be edited",a.journalRecordCurrent(record,{...record}));
   check("numeric string version is compatible",a.journalRecordCurrent(record,{id:"b1",v:"12"}));
   check("updated record cannot be overwritten",!a.journalRecordCurrent(record,{id:"b1",v:13}));

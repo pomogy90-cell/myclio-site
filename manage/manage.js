@@ -29,6 +29,15 @@ try {
 try { S.notifSeq = +(localStorage.getItem('klio_manage_nfseq') || 0); } catch(e){}
 function saveUi(){ try { localStorage.setItem('klio_manage_ui', JSON.stringify(S.ui)); } catch(e){} }
 function journalV2(){ return S.panel && !/[?&]journal=legacy(?:&|$)/.test(location.search) && /[?&]journal=v2(?:&|$)/.test(location.search); }
+function journalLegacyUrl(href){
+  var url=new URL(href);
+  url.searchParams.set('journal','legacy');
+  return url.href;
+}
+function journalScaleScroll(scroll,oldScale,newScale){
+  if(![5,10,15,30].includes(oldScale)||![5,10,15,30].includes(newScale)||!Number.isFinite(scroll))return 0;
+  return Math.max(0,scroll)*oldScale/newScale;
+}
 var journalScale=15;
 function journalStep(){return journalScale;}
 function hh(){ return journalV2() ? 1800/journalStep() : (+S.ui.hourH || 64); }
@@ -529,8 +538,9 @@ function calTools(){
       '<button class="mng-today" id="calToday">Сегодня</button>' +
       '<button class="mng-navb" id="calNext">' + IC.chevR + '</button></div>' +
       dateStrip();
-    if (journalV2()) h += '<div class="mng-seg journal-scales">' + [30,15,10,5].map(function(n){return '<button data-jscale="'+n+'"'+(journalStep()===n?' class="on"':'')+'>'+n+' мин</button>';}).join('') + '</div>';
+    if (journalV2()) h += '<div class="mng-seg journal-scales">' + [30,15,10,5].map(function(n){return '<button data-jscale="'+n+'"'+(journalStep()===n?' class="on"':'')+' aria-pressed="'+(journalStep()===n)+'">'+n+' мин</button>';}).join('') + '</div>';
   }
+  if(journalV2())h+='<button type="button" class="mng-btn sm" id="journalLegacy">Вернуться к прежнему журналу</button>';
   h += '</div>';
   return h;
 }
@@ -609,7 +619,21 @@ function groupChips(){
   return h;
 }
 function bindCalTools(){
-  Array.prototype.forEach.call(root.querySelectorAll('[data-jscale]'),function(b){b.onclick=function(){journalScale=+b.dataset.jscale;renderCal(true);};});
+  Array.prototype.forEach.call(root.querySelectorAll('[data-jscale]'),function(b){b.onclick=function(){
+    var next=+b.dataset.jscale;
+    if(!journalV2()||[5,10,15,30].indexOf(next)<0||next===journalScale)return;
+    var grid=root.querySelector('.mng-gridwrap'),y=grid?journalScaleScroll(grid.scrollTop,journalScale,next):0;
+    journalScale=next;renderCal(true);
+    grid=root.querySelector('.mng-gridwrap');if(grid)grid.scrollTop=y;
+  };});
+  var legacy=document.getElementById('journalLegacy');
+  if(legacy)legacy.onclick=function(){
+    if(!journalV2())return;
+    if(S.dirty||root.querySelector('#mngOvl,.journal-slot-overlay')){toast('Закройте карточку записи перед переключением журнала');return;}
+    try{history.replaceState(history.state,'',journalLegacyUrl(location.href));}
+    catch(e){location.assign(journalLegacyUrl(location.href));return;}
+    renderCal();
+  };
   Array.prototype.forEach.call(root.querySelectorAll('[data-m]'), function(b){
     b.onclick = function(){ if (S.calMode !== b.dataset.m) { S.calMode = b.dataset.m; renderCal(); } };
   });

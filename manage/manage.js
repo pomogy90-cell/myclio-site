@@ -547,6 +547,7 @@ function calTools(){
       dateStrip();
     if (journalV2()) h += '<div class="mng-seg journal-scales">' + [30,15,10,5].map(function(n){return '<button data-jscale="'+n+'"'+(journalStep()===n?' class="on"':'')+' aria-pressed="'+(journalStep()===n)+'">'+n+' мин</button>';}).join('') + '</div>';
   }
+  if(journalV2()&&S.calMode==='day')h+='<button type="button" class="mng-btn sm" id="journalSideToggle" aria-controls="journalSide">Календарь / сводка</button>';
   if(journalV2())h+='<button type="button" class="mng-btn sm" id="journalLegacy">Вернуться к прежнему журналу</button>';
   h += '</div>';
   return h;
@@ -685,6 +686,57 @@ function shiftCal(n){
   } else S.date = addDays(S.date, n);
   renderCal();
 }
+function journalMonthShift(date,delta){
+  var y=+date.slice(0,4),m=+date.slice(5,7)-1+delta,d=new Date(y,m,1,12);
+  return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-01';
+}
+function journalMonthDays(date){
+  var first=date.slice(0,7)+'-01',start=weekStart(first),out=[];
+  for(var i=0;i<42;i++)out.push(addDays(start,i));
+  return out;
+}
+function journalDayCounts(items,day){
+  var c={total:0,planned:0,done:0,canceled:0,noshow:0,service:0,paid:0};
+  Object.keys(items).forEach(function(id){
+    var it=items[id];
+    if(!it||it.deleted||it.date!==day)return;
+    var status=statusOf(it);
+    c.total++;
+    if(Object.prototype.hasOwnProperty.call(c,status)&&status!=='total')c[status]++;
+  });
+  return c;
+}
+var journalSideMonth=null,journalSideOpen=null,journalSideDay=null;
+function journalSideHtml(){
+  if(journalSideDay!==S.date){journalSideDay=S.date;journalSideMonth=S.date.slice(0,7)+'-01';}
+  var month=journalSideMonth||S.date.slice(0,7)+'-01',counts=journalDayCounts(S.items,S.date),today=todayStr(),marks={};
+  Object.keys(S.items).forEach(function(id){var it=S.items[id];if(it&&!it.deleted&&!it.state)marks[it.date]=true;});
+  var h='<aside class="journal-side" id="journalSide" aria-label="Календарь и сводка"><div class="journal-side-month"><button type="button" data-jmonth="-1" aria-label="Предыдущий месяц">‹</button><b>'+esc(monthName(month))+' '+esc(month.slice(0,4))+'</b><button type="button" data-jmonth="1" aria-label="Следующий месяц">›</button></div><div class="journal-side-days">'+['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(function(w){return '<span class="journal-weekday">'+w+'</span>';}).join('');
+  h+=journalMonthDays(month).map(function(d){
+    var cl=(d.slice(0,7)!==month.slice(0,7)?' outside':'')+(d===S.date?' selected':'')+(d===today?' today':'')+(marks[d]?' has-record':'');
+    return '<button type="button" class="journal-date'+cl+'" data-jdate="'+d+'" aria-label="'+d+'" aria-pressed="'+(d===S.date)+'">'+(+d.slice(8))+'</button>';
+  }).join('')+'</div><div class="journal-day-summary"><b>Сводка за день</b><small>'+esc(dRusT(S.date))+' · все специалисты</small>';
+  [['Всего записей','total'],['Запланировано','planned'],['В работе','service'],['Оплачено, ждём расчёт','paid'],['Завершено','done'],['Отменено','canceled'],['Неявка','noshow']].forEach(function(r){h+='<div><span>'+r[0]+'</span><strong>'+counts[r[1]]+'</strong></div>';});
+  return h+'</div></aside>';
+}
+function journalDayLayout(){
+  return '<div class="journal-layout'+(journalSideOpen===true?' side-open':journalSideOpen===false?' side-closed':'')+'">'+renderDay()+journalSideHtml()+'</div>';
+}
+function bindJournalSide(){
+  var toggle=document.getElementById('journalSideToggle'),side=document.getElementById('journalSide');
+  if(!toggle||!side)return;
+  toggle.setAttribute('aria-expanded',String(getComputedStyle(side).display!=='none'));
+  toggle.onclick=function(){
+    journalSideOpen=getComputedStyle(side).display==='none';
+    renderCal(true);
+  };
+  Array.prototype.forEach.call(side.querySelectorAll('[data-jmonth]'),function(b){b.onclick=function(){
+    journalSideMonth=journalMonthShift(journalSideMonth||S.date,+b.dataset.jmonth);renderCal(true);
+  };});
+  Array.prototype.forEach.call(side.querySelectorAll('[data-jdate]'),function(b){b.onclick=function(){
+    S.date=b.dataset.jdate;renderCal();
+  };});
+}
 function renderCal(keepScroll){
   if (S.view !== 'cal') return; /* устаревшие таймеры не трогают чужой раздел */
   closeJournalSlot();
@@ -699,10 +751,11 @@ function renderCal(keepScroll){
 
   if (S.calMode === 'month') body.innerHTML = calTools() + groupChips() + renderMatrix();
   else if (S.calMode === 'list') body.innerHTML = calTools() + renderListHtml();
-  else body.innerHTML = calTools() + groupChips() + renderDay();
+  else body.innerHTML = calTools() + groupChips() + (journalV2()?journalDayLayout():renderDay());
 
   bindCalTools();
   if (S.calMode === 'day') {
+    if(journalV2())bindJournalSide();
     bindGrid();
     var g2 = root.querySelector('.mng-gridwrap');
     if (g2) {
@@ -792,8 +845,8 @@ function evHtml(it, narrow, posStyle, showSpec){
   var dkb = (it.src === 'dikidi') ? '<span class="dkb" title="Импортировано из DIKIDI">D</span>' : '';
   var wrn = (it.needinfo && it.needinfo.length) ? '<span class="dkb dk-w" title="Требуется уточнение данных">!</span>' : '';
   return '<div class="mng-ev st-' + st + tint + (cmp ? ' diminfo' : '') + '" data-bid="' + esc(it.id) + '"'+tip+' style="' + pos + 'top:' + ((t2m(it.start) - WORK_START*60)/60*hh()) + 'px;height:' + Math.max(journalV2()?1:24, (t2m(it.end)-t2m(it.start))/60*hh() - (journalV2()?1:3)) + 'px">' +
-    ico + '<span class="t">' + esc(it.start) + '–' + esc(it.end) + '</span>' + dkb + wrn + ' <b>' + esc(sv) + '</b>' +
-    (narrow || cmp ? '' : '<small>' + esc(it.client) + sub + '</small>') +
+    (journalV2()? '<div class="journal-card-time"><span class="t">'+esc(it.start)+'–'+esc(it.end)+'</span> <span class="journal-card-duration">'+Math.max(0,t2m(it.end)-t2m(it.start))+' мин</span>'+dkb+wrn+ico+'</div><b>'+esc(it.client||'Без имени')+'</b><small>'+esc(sv)+(showSpec?sub:'')+'</small>' :
+    ico + '<span class="t">' + esc(it.start) + '–' + esc(it.end) + '</span>' + dkb + wrn + ' <b>' + esc(sv) + '</b>' + (narrow || cmp ? '' : '<small>' + esc(it.client) + sub + '</small>')) +
     '</div>';
 }
 function journalSlotStarts(offset,scale){

@@ -28,7 +28,19 @@ try {
 } catch(e){}
 try { S.notifSeq = +(localStorage.getItem('klio_manage_nfseq') || 0); } catch(e){}
 function saveUi(){ try { localStorage.setItem('klio_manage_ui', JSON.stringify(S.ui)); } catch(e){} }
-function hh(){ return +S.ui.hourH || 64; }
+function journalV2(){ return S.panel && !/[?&]journal=legacy(?:&|$)/.test(location.search) && /[?&]journal=v2(?:&|$)/.test(location.search); }
+function journalLegacyUrl(href){
+  var url=new URL(href);
+  url.searchParams.set('journal','legacy');
+  return url.href;
+}
+function journalScaleScroll(scroll,oldScale,newScale){
+  if(![5,10,15,30].includes(oldScale)||![5,10,15,30].includes(newScale)||!Number.isFinite(scroll))return 0;
+  return Math.max(0,scroll)*oldScale/newScale;
+}
+var journalScale=15;
+function journalStep(){return journalScale;}
+function hh(){ return journalV2() ? 1800/journalStep() : (+S.ui.hourH || 64); }
 
 /* источник действий: приложение (APK заходит с ?src=app), админка или браузер */
 function appSrc(){
@@ -515,7 +527,9 @@ function calTools(){
       '<button class="mng-today" id="calToday">Сегодня</button>' +
       '<button class="mng-navb" id="calNext">' + IC.chevR + '</button></div>' +
       dateStrip();
+    if (journalV2()) h += '<div class="mng-seg journal-scales">' + [30,15,10,5].map(function(n){return '<button data-jscale="'+n+'"'+(journalStep()===n?' class="on"':'')+' aria-pressed="'+(journalStep()===n)+'">'+n+' мин</button>';}).join('') + '</div>';
   }
+  if(journalV2())h+='<button type="button" class="mng-btn sm" id="journalLegacy">Вернуться к прежнему журналу</button>';
   h += '</div>';
   return h;
 }
@@ -594,6 +608,21 @@ function groupChips(){
   return h;
 }
 function bindCalTools(){
+  Array.prototype.forEach.call(root.querySelectorAll('[data-jscale]'),function(b){b.onclick=function(){
+    var next=+b.dataset.jscale;
+    if(!journalV2()||[5,10,15,30].indexOf(next)<0||next===journalScale)return;
+    var grid=root.querySelector('.mng-gridwrap'),y=grid?journalScaleScroll(grid.scrollTop,journalScale,next):0;
+    journalScale=next;renderCal(true);
+    grid=root.querySelector('.mng-gridwrap');if(grid)grid.scrollTop=y;
+  };});
+  var legacy=document.getElementById('journalLegacy');
+  if(legacy)legacy.onclick=function(){
+    if(!journalV2())return;
+    if(S.dirty||root.querySelector('#mngOvl,.mng-ovl,.mng-sheet')){toast('Закройте карточку записи перед переключением журнала');return;}
+    try{history.replaceState(history.state,'',journalLegacyUrl(location.href));}
+    catch(e){location.assign(journalLegacyUrl(location.href));return;}
+    renderCal();
+  };
   Array.prototype.forEach.call(root.querySelectorAll('[data-m]'), function(b){
     b.onclick = function(){ if (S.calMode !== b.dataset.m) { S.calMode = b.dataset.m; renderCal(); } };
   });
@@ -659,7 +688,7 @@ function renderCal(keepScroll){
     if (g2) {
       if (keepScroll) { g2.scrollTop = sy; g2.scrollLeft = sx; }
       else if (S.date === todayStr()) g2.scrollTop = Math.max(0, (new Date().getHours() - WORK_START - 1) * hh());
-      bindPinch(g2);
+      if(!journalV2())bindPinch(g2);
     }
   } else if (S.calMode === 'month') {
     bindMatrix();
@@ -732,6 +761,7 @@ function miniCalPick(){
 /* ---- сетка «День»: время вертикально, специалисты горизонтально ---- */
 function evHtml(it, narrow, posStyle, showSpec){
   var st = it.status;
+  var tip = journalV2() ? ' title="'+esc(it.start+'–'+it.end+' · '+(t2m(it.end)-t2m(it.start))+' мин\n'+(it.client||'')+'\n'+svcLine(it))+'"' : '';
   var tint = (st === 'canceled' || st === 'noshow') ? '' : ' tint-' + dirTint(it.dir);
   var ico = (st === 'done') ? '<span class="sic">✓</span>' : (st === 'planned' ? '<span class="sic pl">•</span>' : '');
   var cmp = S.ui.compact;
@@ -741,10 +771,27 @@ function evHtml(it, narrow, posStyle, showSpec){
   if ((narrow || cmp) && it.services && it.services.length > 1) sv = it.services[0] + ' +' + (it.services.length - 1);
   var dkb = (it.src === 'dikidi') ? '<span class="dkb" title="Импортировано из DIKIDI">D</span>' : '';
   var wrn = (it.needinfo && it.needinfo.length) ? '<span class="dkb dk-w" title="Требуется уточнение данных">!</span>' : '';
-  return '<div class="mng-ev st-' + st + tint + (cmp ? ' diminfo' : '') + '" data-bid="' + it.id + '" style="' + pos + 'top:' + ((t2m(it.start) - WORK_START*60)/60*hh()) + 'px;height:' + Math.max(24, (t2m(it.end)-t2m(it.start))/60*hh() - 3) + 'px">' +
-    ico + '<span class="t">' + esc(it.start) + '–' + esc(it.end) + '</span>' + dkb + wrn + ' <b>' + esc(sv) + '</b>' +
-    (narrow || cmp ? '' : '<small>' + esc(it.client) + sub + '</small>') +
+  return '<div class="mng-ev st-' + st + tint + (cmp ? ' diminfo' : '') + '" data-bid="' + esc(it.id) + '"'+tip+' style="' + pos + 'top:' + ((t2m(it.start) - WORK_START*60)/60*hh()) + 'px;height:' + Math.max(journalV2()?1:24, (t2m(it.end)-t2m(it.start))/60*hh() - (journalV2()?1:3)) + 'px">' +
+    (journalV2()? '<div class="journal-card-time"><span class="t">'+esc(it.start)+'–'+esc(it.end)+'</span> <span class="journal-card-duration">'+Math.max(0,t2m(it.end)-t2m(it.start))+' мин</span>'+dkb+wrn+ico+'</div><b>'+esc(it.client||'Без имени')+'</b><small>'+esc(sv)+(showSpec?sub:'')+'</small>' :
+    ico + '<span class="t">' + esc(it.start) + '–' + esc(it.end) + '</span>' + dkb + wrn + ' <b>' + esc(sv) + '</b>' + (narrow || cmp ? '' : '<small>' + esc(it.client) + sub + '</small>')) +
     '</div>';
+}
+function journalAxisMinutes(scale){
+  if([5,10,15,30].indexOf(scale)<0)return [];
+  var out=[];
+  for(var m=WORK_START*60;m<=WORK_END*60;m+=scale)out.push(m);
+  return out;
+}
+function journalAxisHtml(right){
+  return '<div class="mng-gtime'+(right?' journal-right':'')+'"'+(right?' aria-hidden="true"':'')+'><div class="mng-ghead"></div><div class="journal-axis" style="height:'+((WORK_END-WORK_START)*hh())+'px">'+
+    journalAxisMinutes(journalStep()).map(function(m){
+      return '<span class="journal-axis-label'+(m%60?' minor':'')+(m===WORK_START*60?' first':'')+(m===WORK_END*60?' last':'')+'" style="top:'+((m-WORK_START*60)/60*hh())+'px">'+m2t(m)+'</span>';
+    }).join('')+'</div></div>';
+}
+function journalHeader(col){
+  var label=col==='__nospec__'?'Без мастера':col;
+  var initial=col==='__nospec__'?'?':label.trim().charAt(0).toUpperCase();
+  return '<span class="journal-avatar" aria-hidden="true">'+esc(initial)+'</span><span class="journal-head-name">'+esc(label)+'</span>';
 }
 function renderDay(){
   var byDir = (S.ui.groupBy !== 'spec') && S.dirs.length;
@@ -770,23 +817,27 @@ function renderDay(){
     if (anyNoSpec) cols = cols.concat(['__nospec__']);
   }
   var totalH = (WORK_END - WORK_START) * hh();
-  var step = +S.ui.step || 15;
-  var h = '<div class="mng-gridwrap" id="mngGridWrap"><div class="mng-grid">';
+  var step = journalV2() ? journalStep() : (+S.ui.step || 15);
+  var h = '<div class="mng-gridwrap' + (journalV2() ? ' journal-v2' : '') + '" id="mngGridWrap"><div class="mng-grid">';
   /* временная шкала — фиксируется слева */
-  h += '<div class="mng-gtime"><div class="mng-ghead"></div>';
-  for (var hr = WORK_START; hr < WORK_END; hr++) h += '<div class="mng-gh" style="height:' + hh() + 'px"><span>' + p2(hr) + ':00</span></div>';
-  h += '</div>';
+  if(journalV2()) h+=journalAxisHtml(false);
+  else {
+    h += '<div class="mng-gtime"><div class="mng-ghead"></div>';
+    for (var hr = WORK_START; hr < WORK_END; hr++) h += '<div class="mng-gh" style="height:' + hh() + 'px"><span>' + p2(hr) + ':00</span></div>';
+    h += '</div>';
+  }
   cols.forEach(function(col){
     var colItems = items.filter(function(it){
       if (byDir) return (col === '__other__') ? !dirInList(it.dir) : (it.dir === col);
       return (col === '__nospec__') ? !specInList(it.spec) : (it.spec === col);
     });
-    var laid = layoutOverlaps(colItems);
+    var laid = journalV2() ? journalOverlap(colItems) : layoutOverlaps(colItems);
     var head = byDir
       ? '<span class="dot" style="background:' + (col === '__other__' ? '#9a8f7d' : dirColor(col)) + '"></span>' + esc(col === '__other__' ? 'Прочее' : col)
       : (col === '__nospec__'
           ? '<span class="dot" style="background:#9a8f7d"></span>Без мастера'
           : '<span style="color:' + specColor(col) + '">●</span> ' + esc(col));
+    if(journalV2()&&!byDir)head=journalHeader(col);
     h += '<div class="mng-gcol"><div class="mng-ghead">' + head + '</div>' +
       '<div class="mng-daycol" data-col="' + esc(col) + '" style="height:' + totalH + 'px">';
     for (var mnt = 0; mnt < (WORK_END - WORK_START) * 60; mnt += step) {
@@ -800,6 +851,7 @@ function renderDay(){
     });
     h += nowLine(S.date) + '</div></div>';
   });
+  if (journalV2()) h+=journalAxisHtml(true);
   h += '</div></div>';
   if (!cols.length) h = '<div class="mng-empty">Нет видимых колонок. Откройте настройки журнала (⚙) или переключите группировку.</div>';
   setTimeout(function(){
@@ -808,7 +860,7 @@ function renderDay(){
         if (e.target.closest('.mng-ev')) return;
         if (S.pinched) return; /* только что был щипок — не создаём запись */
         var r = c.getBoundingClientRect();
-        var st2 = +S.ui.step || 15;
+        var st2 = (+S.ui.step || 15);
         var mins = WORK_START*60 + Math.round(((e.clientY - r.top) / hh() * 60) / st2) * st2;
         mins = Math.max(WORK_START*60, Math.min(WORK_END*60 - 30, mins));
         var pre = {date:S.date, start:m2t(mins), end:m2t(Math.min(mins+60, WORK_END*60))};
@@ -838,6 +890,20 @@ function layoutOverlaps(items){
     group.forEach(function(g){ g.cols = Math.max(g.cols, maxc); });
   });
   return out;
+}
+function journalOverlap(items){
+  var sorted=items.slice().sort(function(a,b){return t2m(a.start)-t2m(b.start);});
+  var out=[], group=[], active=[], peak=1;
+  function flush(){group.forEach(function(r){r.cols=peak;});group=[];peak=1;}
+  sorted.forEach(function(it){
+    var s=t2m(it.start);
+    active=active.filter(function(r){return r.e>s;});
+    if(!active.length) flush();
+    var lane=0;while(active.some(function(r){return r.col===lane;}))lane++;
+    var r={it:it,col:lane,e:t2m(it.end),cols:1};
+    active.push(r);group.push(r);out.push(r);peak=Math.max(peak,lane+1);
+  });
+  flush();return out;
 }
 function nowLine(d){
   if (d !== todayStr()) return '';

@@ -645,6 +645,7 @@ function shiftCal(n){
 }
 function renderCal(keepScroll){
   if (S.view !== 'cal') return; /* устаревшие таймеры не трогают чужой раздел */
+  closeJournalSlot();
   var body = document.getElementById('mngBody');
   if (!body) return;
   var gw = root.querySelector('.mng-gridwrap');
@@ -737,6 +738,7 @@ function miniCalPick(){
 /* ---- сетка «День»: время вертикально, специалисты горизонтально ---- */
 function evHtml(it, narrow, posStyle, showSpec){
   var st = it.status;
+  var tip = journalV2() ? ' title="'+esc(it.start+'–'+it.end+' · '+(t2m(it.end)-t2m(it.start))+' мин\n'+(it.client||'')+'\n'+svcLine(it))+'"' : '';
   var tint = (st === 'canceled' || st === 'noshow') ? '' : ' tint-' + dirTint(it.dir);
   var ico = (st === 'done') ? '<span class="sic">✓</span>' : (st === 'planned' ? '<span class="sic pl">•</span>' : '');
   var cmp = S.ui.compact;
@@ -746,10 +748,70 @@ function evHtml(it, narrow, posStyle, showSpec){
   if ((narrow || cmp) && it.services && it.services.length > 1) sv = it.services[0] + ' +' + (it.services.length - 1);
   var dkb = (it.src === 'dikidi') ? '<span class="dkb" title="Импортировано из DIKIDI">D</span>' : '';
   var wrn = (it.needinfo && it.needinfo.length) ? '<span class="dkb dk-w" title="Требуется уточнение данных">!</span>' : '';
-  return '<div class="mng-ev st-' + st + tint + (cmp ? ' diminfo' : '') + '" data-bid="' + it.id + '" style="' + pos + 'top:' + ((t2m(it.start) - WORK_START*60)/60*hh()) + 'px;height:' + Math.max(journalV2()?1:24, (t2m(it.end)-t2m(it.start))/60*hh() - (journalV2()?1:3)) + 'px">' +
+  return '<div class="mng-ev st-' + st + tint + (cmp ? ' diminfo' : '') + '" data-bid="' + esc(it.id) + '"'+tip+' style="' + pos + 'top:' + ((t2m(it.start) - WORK_START*60)/60*hh()) + 'px;height:' + Math.max(journalV2()?1:24, (t2m(it.end)-t2m(it.start))/60*hh() - (journalV2()?1:3)) + 'px">' +
     ico + '<span class="t">' + esc(it.start) + '–' + esc(it.end) + '</span>' + dkb + wrn + ' <b>' + esc(sv) + '</b>' +
     (narrow || cmp ? '' : '<small>' + esc(it.client) + sub + '</small>') +
     '</div>';
+}
+function journalSlotStarts(offset,scale){
+  if([5,10,15,30].indexOf(scale)<0||!Number.isFinite(offset)||offset<0||offset>=(WORK_END-WORK_START)*60)return [];
+  var start=WORK_START*60+Math.floor(offset/scale)*scale,out=[];
+  for(var m=start;m<Math.min(start+scale,WORK_END*60);m+=5)out.push(m);
+  return out;
+}
+function journalAxisMinutes(scale){
+  if([5,10,15,30].indexOf(scale)<0)return [];
+  var out=[];
+  for(var m=WORK_START*60;m<=WORK_END*60;m+=scale)out.push(m);
+  return out;
+}
+function journalAxisHtml(right){
+  return '<div class="mng-gtime'+(right?' journal-right':'')+'"'+(right?' aria-hidden="true"':'')+'><div class="mng-ghead"></div><div class="journal-axis" style="height:'+((WORK_END-WORK_START)*hh())+'px">'+
+    journalAxisMinutes(journalStep()).map(function(m){
+      return '<span class="journal-axis-label'+(m%60?' minor':'')+(m===WORK_START*60?' first':'')+(m===WORK_END*60?' last':'')+'" style="top:'+((m-WORK_START*60)/60*hh())+'px">'+m2t(m)+'</span>';
+    }).join('')+'</div></div>';
+}
+function journalPrefill(col,byDir,mins){
+  var pre={date:S.date,start:m2t(mins),end:m2t(Math.min(mins+60,WORK_END*60))};
+  if(byDir){
+    if(col!=='__other__')pre.dir=col;
+    pre.spec='';
+    if(col===SOL_DIR)pre.end=m2t(Math.min(mins+10,WORK_END*60));
+  }else if(col!=='__nospec__'){
+    pre.spec=col;
+    if(SOL_SPECS.indexOf(col)>=0){
+      pre.dir=SOL_DIR;pre.service=col;pre.end=m2t(Math.min(mins+10,WORK_END*60));
+    }
+  }else pre.spec='';
+  return pre;
+}
+function closeJournalSlot(){
+  var old=root.querySelector('.journal-slot-overlay');if(old)old.remove();
+}
+function openJournalSlot(col,starts,e){
+  closeJournalSlot();
+  if(!starts.length)return;
+  var date=S.date,byDir=(S.ui.groupBy!=='spec')&&S.dirs.length;
+  var selected=starts[0],ovl=document.createElement('div');
+  ovl.className='journal-slot-overlay';
+  ovl.innerHTML='<div class="journal-slot-pop" role="dialog" aria-modal="true" aria-label="Время начала записи"><div class="journal-slot-title">Время начала<button type="button" class="journal-slot-close" aria-label="Закрыть">×</button></div><div class="journal-slot-options">'+starts.map(function(m,i){return '<button type="button" data-minute="'+m+'" aria-pressed="'+(i===0)+'">'+m2t(m)+'</button>';}).join('')+'</div><button type="button" class="mng-btn gold journal-slot-new">Новая запись</button></div>';
+  root.appendChild(ovl);
+  var pop=ovl.querySelector('.journal-slot-pop');
+  var buttons=Array.prototype.slice.call(ovl.querySelectorAll('[data-minute]'));
+  buttons.forEach(function(b){b.onclick=function(){selected=+b.dataset.minute;buttons.forEach(function(x){x.setAttribute('aria-pressed',String(x===b));});};});
+  ovl.querySelector('.journal-slot-close').onclick=closeJournalSlot;
+  ovl.onclick=function(ev){if(ev.target===ovl)closeJournalSlot();};
+  ovl.onkeydown=function(ev){if(ev.key==='Escape'){ev.stopPropagation();closeJournalSlot();}else if(ev.key==='Tab'){var controls=Array.prototype.slice.call(pop.querySelectorAll('button'));var first=controls[0],last=controls[controls.length-1];if(ev.shiftKey&&document.activeElement===first){ev.preventDefault();last.focus();}else if(!ev.shiftKey&&document.activeElement===last){ev.preventDefault();first.focus();}}};
+  ovl.querySelector('.journal-slot-new').onclick=function(){
+    closeJournalSlot();
+    if(S.date!==date||S.view!=='cal'||S.calMode!=='day')return;
+    openCard(null,false,journalPrefill(col,byDir,selected));
+  };
+  var bounds=ovl.getBoundingClientRect();
+  var left=Math.max(8,Math.min(bounds.width-pop.offsetWidth-8,e.clientX-bounds.left-pop.offsetWidth/2));
+  var top=Math.max(8,Math.min(bounds.height-pop.offsetHeight-8,e.clientY-bounds.top-pop.offsetHeight-10));
+  pop.style.left=left+'px';pop.style.top=top+'px';
+  buttons[0].focus();
 }
 function renderDay(){
   var byDir = (S.ui.groupBy !== 'spec') && S.dirs.length;
@@ -778,9 +840,12 @@ function renderDay(){
   var step = journalV2() ? journalStep() : (+S.ui.step || 15);
   var h = '<div class="mng-gridwrap' + (journalV2() ? ' journal-v2' : '') + '" id="mngGridWrap"><div class="mng-grid">';
   /* временная шкала — фиксируется слева */
-  h += '<div class="mng-gtime"><div class="mng-ghead"></div>';
-  for (var hr = WORK_START; hr < WORK_END; hr++) h += '<div class="mng-gh" style="height:' + hh() + 'px"><span>' + p2(hr) + ':00</span></div>';
-  h += '</div>';
+  if(journalV2()) h+=journalAxisHtml(false);
+  else {
+    h += '<div class="mng-gtime"><div class="mng-ghead"></div>';
+    for (var hr = WORK_START; hr < WORK_END; hr++) h += '<div class="mng-gh" style="height:' + hh() + 'px"><span>' + p2(hr) + ':00</span></div>';
+    h += '</div>';
+  }
   cols.forEach(function(col){
     var colItems = items.filter(function(it){
       if (byDir) return (col === '__other__') ? !dirInList(it.dir) : (it.dir === col);
@@ -805,11 +870,7 @@ function renderDay(){
     });
     h += nowLine(S.date) + '</div></div>';
   });
-  if (journalV2()) {
-    h += '<div class="mng-gtime journal-right" aria-hidden="true"><div class="mng-ghead"></div>';
-    for (var rh = WORK_START; rh < WORK_END; rh++) h += '<div class="mng-gh" style="height:' + hh() + 'px"><span>' + p2(rh) + ':00</span></div>';
-    h += '</div>';
-  }
+  if (journalV2()) h+=journalAxisHtml(true);
   h += '</div></div>';
   if (!cols.length) h = '<div class="mng-empty">Нет видимых колонок. Откройте настройки журнала (⚙) или переключите группировку.</div>';
   setTimeout(function(){
@@ -818,7 +879,11 @@ function renderDay(){
         if (e.target.closest('.mng-ev')) return;
         if (S.pinched) return; /* только что был щипок — не создаём запись */
         var r = c.getBoundingClientRect();
-        var st2 = journalV2() ? 5 : (+S.ui.step || 15);
+        if(journalV2()){
+          openJournalSlot(c.dataset.col,journalSlotStarts((e.clientY-r.top)/hh()*60,journalStep()),e);
+          return;
+        }
+        var st2 = (+S.ui.step || 15);
         var mins = WORK_START*60 + Math.round(((e.clientY - r.top) / hh() * 60) / st2) * st2;
         mins = Math.max(WORK_START*60, Math.min(WORK_END*60 - (journalV2()?5:30), mins));
         var pre = {date:S.date, start:m2t(mins), end:m2t(Math.min(mins+60, WORK_END*60))};

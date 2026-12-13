@@ -24,6 +24,7 @@ function run(src,css){
     function esc(s){return String(s==null?'':s);}
     function svcLine(it){return it.service||'';}
     ${range("function journalLegacyUrl(","var journalScale=15;")}
+    ${range("function journalStateAccept(","function journalBeginWrite(")}
     function p2(n){return String(n).padStart(2,"0");}
     ${range("function addDays(d, n){","function t2m(t)")}
     ${range("function weekStart(d){","function miniCalPick(")}
@@ -33,7 +34,7 @@ function run(src,css){
     ${range("function journalGrabOffset(","function journalClearPreview(")}
     ${range("function journalResources(","function visSpecs(")}
     ${range("function evHtml(it,","function renderDay(")}
-    return {journalLegacyUrl,journalScaleScroll,journalRecordCurrent,journalCanMove,journalDropStart,journalFits,freeSlots,journalTargetSpec,journalDurations,journalOverlap,evHtml,journalSlotStarts,journalAxisMinutes,journalAxisHtml,journalPrefill,journalGrabOffset,journalDragStartMinute,journalHoverMinute,journalNowOffset,journalResources,journalHeader,journalMonthShift,journalMonthDays,journalDayCounts};
+    return {journalStateAccept,journalLegacyUrl,journalScaleScroll,journalRecordCurrent,journalCanMove,journalDropStart,journalFits,freeSlots,journalTargetSpec,journalDurations,journalOverlap,evHtml,journalSlotStarts,journalAxisMinutes,journalAxisHtml,journalPrefill,journalGrabOffset,journalDragStartMinute,journalHoverMinute,journalNowOffset,journalResources,journalHeader,journalMonthShift,journalMonthDays,journalDayCounts};
   `);
   const a=factory(S,env);
   const item={date:S.date,spec:"А",dir:"Массаж",start:"10:00",end:"10:20",status:"planned",service:"Массаж"};
@@ -88,6 +89,21 @@ function run(src,css){
   const cv=a.evHtml({...item,client:"TEST CLIENT",service:"TEST SERVICE"},false,"",false);
   check("reference card time duration and client before service",cv.includes("journal-card-duration")&&cv.includes("20 мин")&&cv.indexOf("TEST CLIENT</b>")<cv.indexOf("TEST SERVICE</small>"));
   check("sidebar reference width and mobile adaptation",css.includes(".journal-side{flex:0 0 340px")&&css.includes("@media(max-width:1280px)")&&css.includes(".journal-layout.side-open{flex-direction:column}"));
+  const req={token:"A",epoch:4};
+  check("poll accepts current response",a.journalStateAccept(req,"A",4,12,13,0));
+  check("poll accepts same version",a.journalStateAccept(req,"A",4,12,12,0));
+  check("poll rejects old response version",!a.journalStateAccept(req,"A",4,12,11,0));
+  check("poll rejects changed authentication",!a.journalStateAccept(req,"B",4,12,13,0));
+  check("poll rejects prior write epoch",!a.journalStateAccept(req,"A",5,12,13,0));
+  check("poll rejects while saving",!a.journalStateAccept(req,"A",4,12,13,1));
+  check("poll rejects malformed version",!a.journalStateAccept(req,"A",4,12,"invalid",0));
+  check("poll prevents overlapping state requests",src.includes("!journalStateRequest&&!journalWritePending"));
+  check("journal save does not skip delta cursor",src.includes("if(!journalWrite)S.version = j.version;"));
+  check("poll defers repaint while choosing a slot or dragging",src.includes("&&(journalDrag||root.querySelector('.journal-slot-overlay')))journalRefreshPending=true"));
+  check("drag end and slot closure resume deferred repaint",src.includes("ev.ondragend=function(){journalDrag=null;journalClearPreview();journalFlushRefresh();}")&&src.includes("if(old)old.remove();\n  journalFlushRefresh();"));
+  check("drag carries booking version",src.includes("journalDrag={id:ev.dataset.bid,v:it.v")&&src.includes("!journalRecordCurrent(drag,it)"));
+  check("rollback rejects in-flight journal write",src.includes("if(journalWritePending){toast('Дождитесь сохранения записи перед переключением журнала')"));
+  check("edit mode protected before field changes",src.includes("if(journalV2())markDirty(); renderFree();"));
   check("current record can be edited",a.journalRecordCurrent(record,{...record}));
   check("numeric string version is compatible",a.journalRecordCurrent(record,{id:"b1",v:"12"}));
   check("updated record cannot be overwritten",!a.journalRecordCurrent(record,{id:"b1",v:13}));

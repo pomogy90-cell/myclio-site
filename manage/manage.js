@@ -28,6 +28,7 @@ try {
 } catch(e){}
 try { S.notifSeq = +(localStorage.getItem('klio_manage_nfseq') || 0); } catch(e){}
 function saveUi(){ try { localStorage.setItem('klio_manage_ui', JSON.stringify(S.ui)); } catch(e){} }
+function journalV2(){ return S.panel && !/[?&]journal=legacy(?:&|$)/.test(location.search) && /[?&]journal=v2(?:&|$)/.test(location.search); }
 function hh(){ return +S.ui.hourH || 64; }
 
 /* источник действий: приложение (APK заходит с ?src=app), админка или браузер */
@@ -771,7 +772,7 @@ function renderDay(){
   }
   var totalH = (WORK_END - WORK_START) * hh();
   var step = +S.ui.step || 15;
-  var h = '<div class="mng-gridwrap" id="mngGridWrap"><div class="mng-grid">';
+  var h = '<div class="mng-gridwrap' + (journalV2() ? ' journal-v2' : '') + '" id="mngGridWrap"><div class="mng-grid">';
   /* временная шкала — фиксируется слева */
   h += '<div class="mng-gtime"><div class="mng-ghead"></div>';
   for (var hr = WORK_START; hr < WORK_END; hr++) h += '<div class="mng-gh" style="height:' + hh() + 'px"><span>' + p2(hr) + ':00</span></div>';
@@ -800,6 +801,11 @@ function renderDay(){
     });
     h += nowLine(S.date) + '</div></div>';
   });
+  if (journalV2()) {
+    h += '<div class="mng-gtime journal-right" aria-hidden="true"><div class="mng-ghead"></div>';
+    for (var rh = WORK_START; rh < WORK_END; rh++) h += '<div class="mng-gh" style="height:' + hh() + 'px"><span>' + p2(rh) + ':00</span></div>';
+    h += '</div>';
+  }
   h += '</div></div>';
   if (!cols.length) h = '<div class="mng-empty">Нет видимых колонок. Откройте настройки журнала (⚙) или переключите группировку.</div>';
   setTimeout(function(){

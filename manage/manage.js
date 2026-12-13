@@ -818,7 +818,7 @@ function renderDay(){
         if (e.target.closest('.mng-ev')) return;
         if (S.pinched) return; /* только что был щипок — не создаём запись */
         var r = c.getBoundingClientRect();
-        var st2 = +S.ui.step || 15;
+        var st2 = journalV2() ? 5 : (+S.ui.step || 15);
         var mins = WORK_START*60 + Math.round(((e.clientY - r.top) / hh() * 60) / st2) * st2;
         mins = Math.max(WORK_START*60, Math.min(WORK_END*60 - 30, mins));
         var pre = {date:S.date, start:m2t(mins), end:m2t(Math.min(mins+60, WORK_END*60))};
@@ -870,8 +870,36 @@ function nowLine(d){
   return '<div class="mng-now" style="top:' + ((mins - WORK_START*60)/60*hh()) + 'px"></div>';
 }
 function bindGrid(){
+  if (journalV2()) Array.prototype.forEach.call(root.querySelectorAll('.mng-daycol'),function(col){
+    col.ondragover=function(e){e.preventDefault();e.dataTransfer.dropEffect='move';};
+    col.ondrop=function(e){
+      e.preventDefault();e.stopPropagation();
+      var id=e.dataTransfer.getData('text/plain'),it=S.items[id];
+      if(!it || it.deleted || it.done || it.state || it.date!==S.date)return;
+      var byDir=(S.ui.groupBy!=='spec')&&S.dirs.length;
+      if(byDir && col.dataset.col!==it.dir)return;
+      var dur=t2m(it.end)-t2m(it.start);
+      if(!(dur>0&&dur<=(WORK_END-WORK_START)*60))return;
+      var m=WORK_START*60+Math.round((e.clientY-col.getBoundingClientRect().top)/hh()*12)*5;
+      m=Math.max(WORK_START*60,Math.min(WORK_END*60-dur,m));
+      openCard(id);
+      var edit=document.getElementById('mcEditBtn'),start=document.getElementById('mcStart'),spec=document.getElementById('mcSpec');
+      if(!edit||!start)return;
+      edit.click();
+      var time=m2t(m);
+      if(!Array.prototype.some.call(start.options,function(o){return o.value===time;}))start.add(new Option(time,time));
+      start.value=time;start.dispatchEvent(new Event('change',{bubbles:true}));
+      if(!byDir&&spec&&Array.prototype.some.call(spec.options,function(o){return o.value===col.dataset.col;})){
+        spec.value=col.dataset.col;spec.dispatchEvent(new Event('change',{bubbles:true}));
+      }
+    };
+  });
   Array.prototype.forEach.call(root.querySelectorAll('.mng-ev'), function(ev){
     ev.onclick = function(e){ e.stopPropagation(); openCard(ev.dataset.bid); };
+    if (journalV2()) {
+      ev.draggable=true;
+      ev.ondragstart=function(e){e.dataTransfer.setData('text/plain',ev.dataset.bid);e.dataTransfer.effectAllowed='move';};
+    }
   });
 }
 /* масштаб щипком (два пальца) по вертикали сетки; сохраняется на устройстве */
@@ -1215,7 +1243,7 @@ function openCard(bid, soft, prefill){
   var durOpts = durOptsFor(it.dir, curDur);
   var timeOpts = '';
   var onGrid = false;
-  for (var tm = WORK_START*60; tm <= WORK_END*60-15; tm += 15) { if (it.start === m2t(tm)) onGrid = true; timeOpts += '<option' + (it.start===m2t(tm)?' selected':'') + '>' + m2t(tm) + '</option>'; }
+  for (var tm = WORK_START*60; tm <= WORK_END*60-(journalV2()?5:15); tm += (journalV2()?5:15)) { if (it.start === m2t(tm)) onGrid = true; timeOpts += '<option' + (it.start===m2t(tm)?' selected':'') + '>' + m2t(tm) + '</option>'; }
   if (!onGrid) timeOpts = '<option selected>' + esc(it.start) + '</option>' + timeOpts;
   var dirOpts = S.dirs.map(function(dd){ return '<option' + (it.dir===dd.cat?' selected':'') + '>' + esc(dd.cat) + '</option>'; }).join('');
   var specOpts = specOptsFor(it.dir, it.spec);

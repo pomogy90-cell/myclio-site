@@ -877,7 +877,8 @@ function bindGrid(){
       var id=e.dataTransfer.getData('text/plain'),it=S.items[id];
       if(!journalCanMove(it))return;
       var byDir=(S.ui.groupBy!=='spec')&&S.dirs.length;
-      if(byDir && col.dataset.col!==it.dir)return;
+      var targetSpec=journalTargetSpec(it,col.dataset.col,byDir);
+      if(targetSpec===null){toast('Выберите допустимого специалиста. Для смены кабины солярия откройте карточку записи.');return;}
       var dur=t2m(it.end)-t2m(it.start);
       if(!(dur>0&&dur<=(WORK_END-WORK_START)*60))return;
       var m=journalDropStart(dur,(e.clientY-col.getBoundingClientRect().top)/hh()*60);
@@ -889,8 +890,8 @@ function bindGrid(){
       var time=m2t(m);
       if(!Array.prototype.some.call(start.options,function(o){return o.value===time;}))start.add(new Option(time,time));
       start.value=time;start.dispatchEvent(new Event('change',{bubbles:true}));
-      if(!byDir&&spec&&Array.prototype.some.call(spec.options,function(o){return o.value===col.dataset.col;})){
-        spec.value=col.dataset.col;spec.dispatchEvent(new Event('change',{bubbles:true}));
+      if(spec&&Array.prototype.some.call(spec.options,function(o){return o.value===targetSpec;})){
+        spec.value=targetSpec;spec.dispatchEvent(new Event('change',{bubbles:true}));
       }
     };
   });
@@ -1185,6 +1186,20 @@ function statusOf(it){
   if (it.done) return 'service';
   return 'planned';
 }
+function journalTargetSpec(it,col,byDir){
+  if(!it.spec)return null;
+  if(byDir)return (col===it.dir||(col==='__other__'&&!dirInList(it.dir)))?it.spec:null;
+  if(col==='__nospec__')return !specInList(it.spec)?it.spec:null;
+  if(col===it.spec)return it.spec;
+  if(it.dir===SOL_DIR||SOL_SPECS.indexOf(col)>=0)return null;
+  return specInList(col)?col:null;
+}
+function journalDurations(dir,cur){
+  var out=[],step=dir===SOL_DIR?1:5,max=dir===SOL_DIR?30:(WORK_END-WORK_START)*60;
+  for(var d=step;d<=max;d+=step)out.push(d);
+  if(Number.isInteger(cur)&&cur>0&&out.indexOf(cur)<0){out.push(cur);out.sort(function(a,b){return a-b;});}
+  return out;
+}
 function journalCanMove(it){
   return !!it && !it.deleted && !it.state && !it.done && it.date===S.date && statusOf(it)==='planned' && it.amount==null && it.reward==null && !it.pay;
 }
@@ -1235,6 +1250,10 @@ function openCard(bid, soft, prefill){
 
   function durOptsFor(dirCat, cur){
     var o = '', d;
+    if(journalV2()){
+      var selected=cur>0?cur:(dirCat===SOL_DIR?10:60);
+      return journalDurations(dirCat,selected).map(function(n){return '<option value="'+n+'"'+(n===selected?' selected':'')+'>'+n+' мин</option>';}).join('');
+    }
     if (dirCat === SOL_DIR) {
       if (!cur || cur < 1 || cur > 30) cur = 10;
       for (d = 1; d <= 30; d++) o += '<option value="' + d + '"' + (cur===d?' selected':'') + '>' + d + ' мин</option>';
@@ -1246,8 +1265,11 @@ function openCard(bid, soft, prefill){
     return o;
   }
   function specOptsFor(dirCat, sel){
-    if (dirCat === SOL_DIR)
-      return SOL_SPECS.map(function(s){ return '<option' + (sel===s?' selected':'') + '>' + esc(s) + '</option>'; }).join('');
+    if (dirCat === SOL_DIR){
+      var cabins=SOL_SPECS.map(function(s){ return '<option' + (sel===s?' selected':'') + '>' + esc(s) + '</option>'; }).join('');
+      if(journalV2()&&sel&&SOL_SPECS.indexOf(sel)<0)cabins='<option selected>'+esc(sel)+'</option>'+cabins;
+      return cabins;
+    }
     var o = S.meta.specialists.map(function(s){ return '<option' + (sel===s?' selected':'') + '>' + esc(s) + '</option>'; }).join('');
     if (sel && S.meta.specialists.indexOf(sel) < 0) o = '<option selected>' + esc(sel) + '</option>' + o;
     return o;
@@ -1259,6 +1281,7 @@ function openCard(bid, soft, prefill){
   for (var tm = WORK_START*60; tm <= WORK_END*60-(journalV2()?5:15); tm += (journalV2()?5:15)) { if (it.start === m2t(tm)) onGrid = true; timeOpts += '<option' + (it.start===m2t(tm)?' selected':'') + '>' + m2t(tm) + '</option>'; }
   if (!onGrid) timeOpts = '<option selected>' + esc(it.start) + '</option>' + timeOpts;
   var dirOpts = S.dirs.map(function(dd){ return '<option' + (it.dir===dd.cat?' selected':'') + '>' + esc(dd.cat) + '</option>'; }).join('');
+  if(journalV2()&&!isNew&&!dirInList(it.dir))dirOpts='<option selected value="'+esc(it.dir)+'">'+esc(it.dir||'Без направления')+'</option>'+dirOpts;
   var specOpts = specOptsFor(it.dir, it.spec);
 
   var hist = (it.history || []).slice().reverse().map(function(h){

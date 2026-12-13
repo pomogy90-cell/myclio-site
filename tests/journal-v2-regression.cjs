@@ -16,6 +16,8 @@ function run(src,css){
     function todayStr(){return '2026-12-13';}
     function t2m(t){var p=t.split(':');return +p[0]*60 + +p[1];}
     function hh(){return env.v2?1800/env.scale:64;}
+    function journalStep(){return env.scale;}
+    function m2t(m){return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');}
     function dirInList(d){return S.dirs.some(function(x){return x.cat===d;});}
     function specInList(s){return !!s&&S.meta.specialists.indexOf(s)>=0;}
     function dirTint(){return 'rose';}
@@ -24,7 +26,7 @@ function run(src,css){
     ${range("function statusOf(it){","function openCard(")}
     ${range("function journalOverlap(items){","function nowLine(")}
     ${range("function evHtml(it,","function renderDay(")}
-    return {journalCanMove,journalDropStart,journalFits,freeSlots,journalTargetSpec,journalDurations,journalOverlap,evHtml};
+    return {journalCanMove,journalDropStart,journalFits,freeSlots,journalTargetSpec,journalDurations,journalOverlap,evHtml,journalSlotStarts,journalAxisMinutes,journalAxisHtml,journalPrefill};
   `);
   const a=factory(S,env);
   const item={date:S.date,spec:"А",dir:"Массаж",start:"10:00",end:"10:20",status:"planned",service:"Массаж"};
@@ -89,6 +91,28 @@ function run(src,css){
       check("card height "+scale+"/"+dur,Math.abs(h-Math.max(1,dur/60*(1800/scale)-1))<1e-8);
     }
   }
+  for(const scale of [5,10,15,30]){
+    env.scale=scale;
+    const axis=a.journalAxisMinutes(scale);
+    check("axis opening and closing "+scale,axis[0]===600&&axis.at(-1)===1260);
+    check("axis intervals "+scale,axis.length===660/scale+1&&axis.slice(1).every((m,i)=>m-axis[i]===scale));
+    const left=a.journalAxisHtml(false),right=a.journalAxisHtml(true);
+    check("both axes contain same labels "+scale,left.includes('10:00')&&right.includes('21:00')&&(left.match(/journal-axis-label/g)||[]).length===axis.length&&(right.match(/journal-axis-label/g)||[]).length===axis.length);
+    check("axis matches grid height "+scale,left.includes('height:'+(660*30/scale)+'px'));
+    const times=a.journalSlotStarts(659.9,scale);
+    check("last cell offers valid five-minute starts "+scale,times.at(-1)===1255&&times.length===scale/5);
+    check("first cell "+scale,a.journalSlotStarts(0,scale).every((m,i)=>m===600+i*5));
+    check("exact cell boundary "+scale,a.journalSlotStarts(scale,scale)[0]===600+scale);
+  }
+  check("invalid slots rejected",[-1,660,Infinity,NaN].every(x=>a.journalSlotStarts(x,15).length===0)&&a.journalSlotStarts(30,7).length===0);
+  check("quick slot starts at floor, not nearest",a.journalSlotStarts(29.9,15).join(',')==='615,620,625');
+  check("prefill selected specialist",a.journalPrefill("А",false,625).spec==="А"&&a.journalPrefill("А",false,625).start==="10:25");
+  check("prefill selected direction",a.journalPrefill("Массаж",true,625).dir==="Массаж");
+  check("prefill cabin and service",a.journalPrefill("Солярий синий",false,625).dir==="Солярий"&&a.journalPrefill("Солярий синий",false,625).service==="Солярий синий"&&a.journalPrefill("Солярий синий",false,625).end==="10:35");
+  check("closing limits new cabin duration",a.journalPrefill("Солярий оранжевая",false,1255).end==="21:00"&&a.journalPrefill("Солярий оранжевый",false,1255).end==="21:00");
+  check("unknown direction is not stored as sentinel",!('dir' in a.journalPrefill("__other__",true,625)));
+  check("chooser controls accessible",src.includes('aria-pressed=')&&src.includes('aria-modal="true"')&&src.includes("ev.key==='Escape'"));
+  check("chooser has isolated styles",css.includes("#klioManage .journal-slot-pop"));
   env.v2=false;
   check("legacy min card height",a.evHtml({...item,end:"10:01"},false,"",false).includes("height:24px"));
   check("desktop scroll rule",css.includes("#klioManage .journal-v2{overflow-x:auto}"));

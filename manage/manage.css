@@ -551,3 +551,8 @@ border-radius:14px;padding:11px 13px;align-items:flex-start}
 #klioManage .journal-v2 .journal-hover,#klioManage .journal-v2 .journal-drag-preview{position:absolute;left:1px;right:1px;pointer-events:none;display:flex;align-items:center;justify-content:center;overflow:hidden;font-size:12px;font-weight:600;box-sizing:border-box}
 #klioManage .journal-v2 .journal-hover{z-index:2;background:#eaddcf;color:var(--text);border-radius:3px;opacity:.82}
 #klioManage .journal-v2 .journal-drag-preview{z-index:7;border:2px dashed var(--wine);background:rgba(125,42,53,.13);color:var(--wine);border-radius:5px}
+
+/* Journal v2: resource headers match the reference dimensions. */
+#klioManage .journal-v2 .mng-gcol>.mng-ghead:has(.journal-avatar){justify-content:flex-start;padding:4px 8px;gap:8px;overflow:hidden;text-align:left}
+#klioManage .journal-v2 .journal-avatar{width:40px;height:40px;flex:0 0 40px;border-radius:50%;display:grid;place-items:center;background:#f0e2d8;color:var(--wine);font-size:16px;font-weight:700}
+#klioManage .journal-v2 .journal-head-name{min-width:0;max-height:40px;overflow:hidden;overflow-wrap:anywhere;line-height:16px}

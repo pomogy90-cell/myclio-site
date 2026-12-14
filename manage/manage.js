@@ -860,8 +860,9 @@ function renderDay(){
         if (e.target.closest('.mng-ev')) return;
         if (S.pinched) return; /* только что был щипок — не создаём запись */
         var r = c.getBoundingClientRect();
-        var st2 = (+S.ui.step || 15);
-        var mins = WORK_START*60 + Math.round(((e.clientY - r.top) / hh() * 60) / st2) * st2;
+        var v2 = journalV2();
+        var st2 = v2 ? journalStep() : (+S.ui.step || 15);
+        var mins = WORK_START*60 + (v2 ? Math.floor((e.clientY - r.top) / (hh()*st2/60)) : Math.round(((e.clientY - r.top) / hh() * 60) / st2)) * st2;
         mins = Math.max(WORK_START*60, Math.min(WORK_END*60 - 30, mins));
         var pre = {date:S.date, start:m2t(mins), end:m2t(Math.min(mins+60, WORK_END*60))};
         if ((S.ui.groupBy !== 'spec') && S.dirs.length) {

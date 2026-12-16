@@ -31,8 +31,10 @@ function drainWebsiteQueue(array $goals,?callable $combined=null): void {
     websiteQueue(static function(\PDO $db) use ($goals,$combined): void {
         $rows=$db->query('SELECT * FROM jobs ORDER BY requested LIMIT 2')->fetchAll(\PDO::FETCH_ASSOC);
         foreach ($rows as $row) {
+            try {
             $result=refreshWebsiteSnapshot($row['date_from'],$row['date_to'],$goals);
             if ($result!==null&&empty($result['stale'])&&($combined===null||$combined($row['date_from'],$row['date_to'])===true)) $db->prepare('DELETE FROM jobs WHERE id=?')->execute([$row['id']]);
+            } catch (\Throwable $e) {error_log('Analytics queued refresh: '.get_class($e));}
         }
     });
 }

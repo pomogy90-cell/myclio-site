@@ -26,17 +26,17 @@ function reportFilters(array $input,array $allowed): array {
 }
 function renderAdvertisingFilters(array $f,array $options,string $action,string $csrf): string {
     $e=static fn($v)=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
-    $h='<form method="get" action="'.$e($action).'" class="ad-filters"><input type="hidden" name="view" value="advertising">';
+    $h='<form method="get" action="'.$e($action).'" class="ad-filters"><input type="hidden" name="p" value="analytics">';
     $sets=['preset'=>['today'=>'Сегодня','yesterday'=>'Вчера','7d'=>'7 дней','30d'=>'30 дней','custom'=>'Свой период'],'granularity'=>['day'=>'По дням','week'=>'По неделям','month'=>'По месяцам']];
     foreach (['campaign'=>'Все кампании','service'=>'Все услуги','source'=>'Все источники'] as $k=>$label) $sets[$k]=[''=>$label]+($options[$k]??[]);
     foreach ($sets as $k=>$values) {
-        $h.='<label>'.$e(['preset'=>'Период','granularity'=>'Группировка','campaign'=>'Кампания','service'=>'Услуга','source'=>'Источник'][$k]).'<select name="'.$k.'">';
+        $h.='<label>'.$e(['preset'=>'Период','granularity'=>'Группировка','campaign'=>'Кампания','service'=>'Услуга','source'=>'Источник'][$k]).'<select name="'.($k==='preset'?'website_period':$k).'">';
         foreach ($values as $v=>$label) $h.='<option value="'.$e($v).'"'.((string)($f[$k]??'')===(string)$v?' selected':'').'>'.$e($label).'</option>';
         $h.='</select></label>';
     }
-    foreach (['from'=>'С','to'=>'По'] as $k=>$label) $h.='<label>'.$label.'<input type="date" name="'.$k.'" value="'.$e($f[$k]??'').'"></label>';
+    foreach (['from'=>'С','to'=>'По'] as $k=>$label) $h.='<label>'.$label.'<input type="date" name="website_'.$k.'" value="'.$e($f[$k]??'').'"></label>';
     $h.='<button type="submit">Применить</button></form>';
-    $h.='<form method="post" action="'.$e($action).'"><input type="hidden" name="action" value="advertising_refresh"><input type="hidden" name="csrf" value="'.$e($csrf).'"><button type="submit">Обновить данные</button></form>';
+    $h.='<form method="post" action="'.$e($action).'"><input type="hidden" name="action" value="website_refresh"><input type="hidden" name="csrf" value="'.$e($csrf).'"><input type="hidden" name="from" value="'.$e($f['from']).'"><input type="hidden" name="to" value="'.$e($f['to']).'"><button type="submit">Обновить данные</button></form>';
     return $h;
 }
 function aggregateDaily(array $rows,string $granularity,array $metrics): array {

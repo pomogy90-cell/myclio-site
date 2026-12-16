@@ -42,6 +42,22 @@ final class AttributionStore {
     public function linkBooking(string $bookingId,string $leadId): void {
         $this->link('ad_booking_link','booking_id','lead_id',$bookingId,$leadId);
     }
+    public function registerLeadBooking(string $leadId,string $bookingId,string $campaign,?string $source,?string $tag,?string $yclid): void {
+        $this->id($leadId);$this->id($bookingId);
+        $this->db->exec('BEGIN IMMEDIATE');
+        try {
+            $q=$this->db->prepare('SELECT t.campaign_id FROM ad_lead_link l JOIN ad_touch t ON t.touch_id=l.touch_id WHERE l.lead_id=?');
+            $q->execute([$leadId]);$existing=$q->fetch(\PDO::FETCH_ASSOC);
+            if ($existing===false) {
+                $touch=$this->touch($campaign,$source,$tag,$yclid);
+                $this->db->prepare('INSERT INTO ad_lead_link(lead_id,touch_id,linked_at) VALUES(?,?,?)')->execute([$leadId,$touch,gmdate('c')]);
+            } elseif ($existing['campaign_id']!==$campaign) throw new \RuntimeException('Conflicting campaign');
+            $this->db->prepare('INSERT INTO ad_booking_link(booking_id,lead_id,linked_at) VALUES(?,?,?) ON CONFLICT(booking_id) DO NOTHING')->execute([$bookingId,$leadId,gmdate('c')]);
+            $q=$this->db->prepare('SELECT lead_id FROM ad_booking_link WHERE booking_id=?');$q->execute([$bookingId]);
+            if ($q->fetchColumn()!==$leadId) throw new \RuntimeException('Conflicting booking link');
+            $this->db->exec('COMMIT');
+        } catch (\Throwable $e) {$this->db->exec('ROLLBACK');throw $e;}
+    }
     public function bookingCampaigns(array $allowedCampaigns): array {
         $out=[];
         $q=$this->db->query('SELECT b.booking_id,t.campaign_id FROM ad_booking_link b JOIN ad_lead_link l ON l.lead_id=b.lead_id JOIN ad_touch t ON t.touch_id=l.touch_id');

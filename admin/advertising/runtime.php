@@ -36,7 +36,7 @@ function runtimeOptions(array $f,array $goals,array $profiles): array {
 }
 function runtimeFilters(array $q,array $options=[]): array {
     try {return reportFilters(['preset'=>$q['website_period']??'7d','from'=>$q['website_from']??'','to'=>$q['website_to']??'','campaign'=>$q['campaign']??'','service'=>$q['service']??'','source'=>$q['source']??'','granularity'=>$q['granularity']??'day'],array_map(static fn($v)=>array_map('strval',array_keys($v)),$options));}
-    catch (\InvalidArgumentException $e) {return reportFilters(['preset'=>'7d'],[]);}
+    catch (\InvalidArgumentException $e) {throw $e;}
 }
 function renderAnalyticsRoute(array $query,string $csrf,callable $authorize): string {
     if (!analyticsTabVisible($authorize)) return '';

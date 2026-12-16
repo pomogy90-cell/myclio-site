@@ -26,13 +26,13 @@ function enqueueWebsitePeriod(string $from,string $to,callable $authorize,callab
         } catch (\Throwable $e) {$db->exec('ROLLBACK');throw $e;}
     });
 }
-function drainWebsiteQueue(array $goals): void {
+function drainWebsiteQueue(array $goals,?callable $combined=null): void {
     if (PHP_SAPI!=='cli') throw new \RuntimeException('CLI only');
-    websiteQueue(static function(\PDO $db) use ($goals): void {
+    websiteQueue(static function(\PDO $db) use ($goals,$combined): void {
         $rows=$db->query('SELECT * FROM jobs ORDER BY requested LIMIT 2')->fetchAll(\PDO::FETCH_ASSOC);
         foreach ($rows as $row) {
             $result=refreshWebsiteSnapshot($row['date_from'],$row['date_to'],$goals);
-            if ($result!==null&&empty($result['stale'])) $db->prepare('DELETE FROM jobs WHERE id=?')->execute([$row['id']]);
+            if ($result!==null&&empty($result['stale'])&&($combined===null||$combined($row['date_from'],$row['date_to'])===true)) $db->prepare('DELETE FROM jobs WHERE id=?')->execute([$row['id']]);
         }
     });
 }

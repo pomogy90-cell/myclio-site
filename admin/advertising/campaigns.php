@@ -8,7 +8,8 @@ function campaignProfiles(array $ids): array {
     $seen=[];
     foreach ($definitions as $key=>&$profile) {
         $id=(string)($ids[$key] ?? '');
-        if (!ctype_digit($id) || isset($seen[$id])) throw new \InvalidArgumentException('Missing or duplicate campaign ID');
+        if ($id==='') {unset($definitions[$key]);continue;}
+        if (!ctype_digit($id) || isset($seen[$id])) throw new \InvalidArgumentException('Invalid or duplicate campaign ID');
         $seen[$id]=true;
         $profile['id']=$id;
     }

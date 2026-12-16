@@ -5,6 +5,7 @@ require_once __DIR__.'/report_loader.php';
 require_once __DIR__.'/journal_source.php';
 require_once __DIR__.'/attribution.php';
 require_once __DIR__.'/report_scope.php';
+require_once __DIR__.'/filters.php';
 
 function sourceSnapshots(string $from,string $to,array $goals,array $profiles,string $crmDir,bool $refresh=false): array {
     period($from,$to);
@@ -76,6 +77,7 @@ function enrichPeriod(array $base,array $sources,string $from,string $to,array $
         $daily[]=['date'=>$day,'visits'=>$visits[$day]??null,'cost'=>$cost,'bookings'=>$l['bookings']??null,'confirmed_bookings'=>$l['confirmed_bookings']??null,'revenue'=>$f['revenue']??null];
     }
     $base['daily']=$daily;
+    $base['funnel']=array_intersect_key($base['totals'],array_flip(['bookings','confirmed_bookings','completed_visits']));
     return $base;
 }
 function loadCombinedReport(array $filters,array $goals,array $profiles,string $crmDir,array $tags=[],bool $refresh=false): array {
@@ -88,6 +90,11 @@ function loadCombinedReport(array $filters,array $goals,array $profiles,string $
         return enrichPeriod(reportPeriodData($from,$to,$profiles,$s['direct']['data']['report']??null,$s['crm']['data']['leads']??null,$s['metrica']['data']['activity']??null,$tags),$s,$from,$to,$profiles);
     };
     $report=assembleReport($build($a,$p['from'],$p['to']),$build($b,$p['previous_from'],$p['previous_to']),$filters,scopeSources($a,$filters,$tags));
+    // Overall salon receipts are not attributable advertising revenue.
+    foreach (['roas','romi','customer_acquisition_cost','confirmed_booking_cost','visit_cost','booking_conversion','contribution_after_advertising'] as $key) {
+        $report['totals'][$key]=null;
+        $report['comparison'][$key]=compareMetric(null,null);
+    }
     $report['daily']=aggregateDaily($report['daily'],$filters['granularity']??'day',['visits','cost','bookings','confirmed_bookings','revenue']);
     return $report;
 }

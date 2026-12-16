@@ -9,12 +9,14 @@ final class AnalyticsCache {
     public function read(string $key): ?array {
         $path=$this->path($key);
         if (!is_file($path)) return null;
+        try {
         $raw=file_get_contents($path);
         if ($raw===false) throw new \RuntimeException('Cache read failed');
         $v=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
-        if (!is_array($v)||!is_int($v['updated']??null)||!is_array($v['data']??null)) throw new \RuntimeException('Invalid cache');
+        if (!is_array($v)||!is_int($v['updated']??null)||$v['updated']>time()+60||!is_array($v['data']??null)||($v['data']['complete']??false)!==true) throw new \RuntimeException('Invalid cache');
         $v['stale']=time()-$v['updated'] >= $this->ttl;
         return $v;
+        } catch (\Throwable $e) {error_log('Analytics cache invalid: '.get_class($e));return null;}
     }
     public function refresh(string $key,callable $loader,bool $force=false): ?array {
         $old=$this->read($key);

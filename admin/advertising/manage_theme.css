@@ -1,0 +1,13 @@
+#klioManage .clio-analytics{font:inherit;color:var(--text);display:grid;gap:12px;padding:12px}
+#klioManage .clio-analytics .panel,#klioManage .clio-analytics .stat,#klioManage .clio-analytics .catbox{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;box-shadow:none}
+#klioManage .clio-analytics .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}
+#klioManage .clio-analytics h2{font-family:Marcellus,serif;color:var(--wine);font-size:19px;margin-bottom:10px}
+#klioManage .clio-analytics .stat b{display:block;color:var(--wine);font-size:26px}
+#klioManage .clio-analytics .stat span,#klioManage .clio-analytics small{color:var(--mut)}
+#klioManage .clio-analytics .filters{display:flex;flex-wrap:wrap;gap:6px}
+#klioManage .clio-analytics .chip{display:inline-block;background:var(--card);border:1px solid var(--line2);border-radius:999px;padding:6px 13px;color:var(--text);text-decoration:none}
+#klioManage .clio-analytics .chip.on{background:var(--wine);color:white;border-color:var(--wine)}
+#klioManage .clio-analytics table{width:100%;border-collapse:collapse}
+#klioManage .clio-analytics td,#klioManage .clio-analytics th{padding:9px;border-bottom:1px solid var(--line);text-align:left}
+#klioManage .clio-analytics .panel{overflow-x:auto}
+@media(max-width:600px){#klioManage .clio-analytics{padding:8px;gap:8px}#klioManage .clio-analytics .cards{grid-template-columns:repeat(2,minmax(0,1fr))}}

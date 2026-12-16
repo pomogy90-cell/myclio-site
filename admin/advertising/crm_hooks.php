@@ -41,8 +41,6 @@ function registerStoredLeadBooking(array $lead,string $bookingId): void {
     }
     if ($campaign===null) return;
     attributionOperation(static function(AttributionStore $store) use ($id,$bookingId,$campaign,$source,$tag,$lead) {
-        try {$store->linkLead($id,$store->touch($campaign,is_string($source)?$source:null,$tag,is_string($lead['yclid']??null)?$lead['yclid']:null));}
-        catch (\RuntimeException $e) { /* Existing immutable lead link is retained. */ }
-        $store->linkBooking($bookingId,$id);
+        $store->registerLeadBooking($id,$bookingId,$campaign,is_string($source)?$source:null,$tag,is_string($lead['yclid']??null)?$lead['yclid']:null);
     });
 }

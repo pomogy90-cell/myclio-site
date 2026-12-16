@@ -2,7 +2,7 @@
 declare(strict_types=1);
 namespace Myclio\Advertising;
 if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
-require_once __DIR__.'/website_loader.php';
+require_once __DIR__.'/website_queue.php';
 function websiteGoals(): array {
     $out=[];
     foreach (['Успешная запись'=>'MYCLIO_METRICA_BOOKING_GOAL','Переход к записи'=>'MYCLIO_METRICA_OPEN_BOOKING_GOAL','Нажатие телефона'=>'MYCLIO_METRICA_PHONE_CLICK_GOAL'] as $label=>$env) {
@@ -20,4 +20,5 @@ exit(runScheduledRefresh(static function(): void {
         $to=$today->modify("-$end days")->format('Y-m-d');
         refreshWebsiteSnapshot($from,$to,$goals);
     }
+    drainWebsiteQueue($goals);
 },privateAdvertisingDirectory()));

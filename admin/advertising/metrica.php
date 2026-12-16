@@ -13,7 +13,17 @@ final class MetricaClient {
         $query = ['ids'=>$this->counter,'date1'=>$from,'date2'=>$to,'metrics'=>implode(',', $metrics),'accuracy'=>'full','limit'=>1000];
         if ($dimensions) $query['dimensions'] = implode(',', $dimensions);
         if ($filters !== null) $query['filters'] = $filters;
-        return apiJson(apiRequest('https://api-metrika.yandex.net/stat/v1/data?'.http_build_query($query), ['Authorization: OAuth '.$this->token,'Accept: application/json']));
+        $result=null;$rows=[];$offset=1;
+        for ($page=0;$page<20;$page++) {
+            $query['offset']=$offset;
+            $part=apiJson(apiRequest('https://api-metrika.yandex.net/stat/v1/data?'.http_build_query($query), ['Authorization: OAuth '.$this->token,'Accept: application/json']));
+            if (!is_array($part['data']??null)||!is_array($part['totals']??null)) throw new \RuntimeException('Incomplete Metrica response');
+            if ($result===null) $result=$part;
+            $rows=array_merge($rows,$part['data']);
+            if (count($part['data'])<1000 || (isset($part['total_rows'])&&count($rows)>=(int)$part['total_rows'])) {$result['data']=$rows;return $result;}
+            $offset+=count($part['data']);
+        }
+        throw new \RuntimeException('Metrica pagination limit reached');
     }
     public function traffic(string $from, string $to): array {
         $data = $this->report($from,$to,['ym:s:users','ym:s:visits','ym:s:pageviews','ym:s:bounceRate','ym:s:pageDepth']);

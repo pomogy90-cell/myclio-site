@@ -1,0 +1,23 @@
+<?php
+declare(strict_types=1);
+namespace Myclio\Advertising;
+if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
+require_once __DIR__.'/website_loader.php';
+function websiteGoals(): array {
+    $out=[];
+    foreach (['Успешная запись'=>'MYCLIO_METRICA_BOOKING_GOAL','Переход к записи'=>'MYCLIO_METRICA_OPEN_BOOKING_GOAL','Нажатие телефона'=>'MYCLIO_METRICA_PHONE_CLICK_GOAL'] as $label=>$env) {
+        $v=getenv($env);$out[$label]=is_string($v)&&ctype_digit($v)?$v:null;
+    }
+    return $out;
+}
+if (realpath($_SERVER['SCRIPT_FILENAME']??'')!==__FILE__) return;
+if (!advertisingEnabled()) exit(0);
+exit(runScheduledRefresh(static function(): void {
+    $today=new \DateTimeImmutable('today',new \DateTimeZone('Europe/Moscow'));
+    $goals=websiteGoals();
+    foreach ([[0,0],[1,1],[6,0],[29,0]] as [$start,$end]) {
+        $from=$today->modify("-$start days")->format('Y-m-d');
+        $to=$today->modify("-$end days")->format('Y-m-d');
+        refreshWebsiteSnapshot($from,$to,$goals);
+    }
+},privateAdvertisingDirectory()));

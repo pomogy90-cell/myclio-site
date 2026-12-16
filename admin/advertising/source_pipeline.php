@@ -4,6 +4,7 @@ namespace Myclio\Advertising;
 require_once __DIR__.'/report_loader.php';
 require_once __DIR__.'/journal_source.php';
 require_once __DIR__.'/attribution.php';
+require_once __DIR__.'/report_scope.php';
 
 function sourceSnapshots(string $from,string $to,array $goals,array $profiles,string $crmDir,bool $refresh=false): array {
     period($from,$to);
@@ -81,8 +82,12 @@ function loadCombinedReport(array $filters,array $goals,array $profiles,string $
     $p=period($filters['from'],$filters['to']);
     $a=sourceSnapshots($p['from'],$p['to'],$goals,$profiles,$crmDir,$refresh);
     $b=sourceSnapshots($p['previous_from'],$p['previous_to'],$goals,$profiles,$crmDir,$refresh);
-    $build=static function($s,$from,$to) use ($profiles,$tags) {
+    $profiles=scopedProfiles($profiles,$filters);
+    $build=static function($s,$from,$to) use ($profiles,$tags,$filters) {
+        $s=scopeSources($s,$filters,$tags);
         return enrichPeriod(reportPeriodData($from,$to,$profiles,$s['direct']['data']['report']??null,$s['crm']['data']['leads']??null,$s['metrica']['data']['activity']??null,$tags),$s,$from,$to,$profiles);
     };
-    return assembleReport($build($a,$p['from'],$p['to']),$build($b,$p['previous_from'],$p['previous_to']),$filters,$a);
+    $report=assembleReport($build($a,$p['from'],$p['to']),$build($b,$p['previous_from'],$p['previous_to']),$filters,scopeSources($a,$filters,$tags));
+    $report['daily']=aggregateDaily($report['daily'],$filters['granularity']??'day',['visits','cost','bookings','confirmed_bookings','revenue']);
+    return $report;
 }

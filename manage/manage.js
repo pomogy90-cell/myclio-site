@@ -1441,6 +1441,7 @@ function openCard(bid, soft, prefill){
     var data = collect();
     if (extra) for (var k in extra) data[k] = extra[k];
     data.action = 'save';
+    if (isNew && prefill && prefill.lead_id) data.ad_lead_id = String(prefill.lead_id);
     if (!data.service) { toast('Укажите услугу'); return; }
     $('mcSave').disabled = true;
     api(null, data).then(function(j){
@@ -1996,7 +1997,7 @@ function openLeadCard(l, readonly){
   };
   document.getElementById('mlBook').onclick = function(){
     /* предзаполняем запись: желаемые дата/время из заявки */
-    var pre = {date: todayStr(), client: l.name || '', phone: l.phone ? '+' + l.phone : '', service: leadSvc(l)};
+    var pre = {lead_id: l.id, date: todayStr(), client: l.name || '', phone: l.phone ? '+' + l.phone : '', service: leadSvc(l)};
     var dt = Date.parse((l.wdate || '').replace(/(\d{2})\.(\d{2})\.(\d{4})/, '$2/$1/$3'));
     var iso = '';
     if (/^\d{4}-\d{2}-\d{2}$/.test(l.wdate || '')) iso = l.wdate;

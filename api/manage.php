@@ -474,6 +474,31 @@ if ($action === 'save') {
         if ($pay === 'cash' && $amount !== null && $amount > 0 && $state === '') $it['cash_at'] = $now;
         $b['items'][] = $it;
         book_save($b);
+        /* Optional analytics: never block the existing booking workflow.
+           Host must explicitly authorize linking; legacy tokens have no such permission. */
+        if (isset($body['ad_lead_id']) && is_string($body['ad_lead_id']) &&
+            preg_match('/^[A-Za-z0-9_.:-]{1,128}$/D', $body['ad_lead_id']) &&
+            getenv('MYCLIO_ADVERTISING_ENABLED') === '1') {
+            try {
+                $permissionFile = dirname(__DIR__).'/admin/advertising/host_permissions.php';
+                if (is_file($permissionFile)) {
+                    require_once $permissionFile;
+                    if (function_exists('myclio_can_link_advertising') &&
+                        myclio_can_link_advertising($me) === true) {
+                        $lead = lead_find($F_LEADS, $body['ad_lead_id']);
+                        $saved = book_load();
+                        $persisted = false;
+                        foreach ($saved['items'] as $entry) {
+                            if ($entry === $it) { $persisted = true; break; }
+                        }
+                        if ($persisted && is_array($lead)) {
+                            require_once dirname(__DIR__).'/admin/advertising/crm_hooks.php';
+                            \Myclio\Advertising\registerStoredLeadBooking($lead, $it['id']);
+                        }
+                    }
+                }
+            } catch (\Throwable $e) { error_log('Analytics booking hook: '.get_class($e)); }
+        }
         hist_log('create', 'booking', $it['id'], 'Создана запись', book_info($it), $user, $me['src'],
             ['client'=>$client, 'phone'=>$phone, 'spec'=>$spec, 'service'=>$svcLine,
              'after'=>book_snap($it), 'snap'=>book_snap($it)]);

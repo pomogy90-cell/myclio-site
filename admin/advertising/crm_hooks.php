@@ -23,3 +23,26 @@ function registerAdBooking(string $bookingId,string $leadId,callable $authorize)
     if ($authorize('advertising_link')!==true) return;
     attributionOperation(static fn(AttributionStore $store)=>$store->linkBooking($bookingId,$leadId));
 }
+
+function registerStoredLeadBooking(array $lead,string $bookingId): void {
+    $id=$lead['id']??null;
+    if (!is_string($id)||$id==='') return;
+    $utm=is_array($lead['utm']??null)?$lead['utm']:[];
+    $tag=$utm['utm_campaign']??$utm['campaign']??null;
+    $source=$utm['utm_source']??$utm['source']??null;
+    $campaign=null;
+    foreach (['SALON','MASSAGE','SOLARIUM'] as $name) {
+        $configured=getenv('MYCLIO_AD_TAG_'.$name);
+        $candidate=getenv('MYCLIO_AD_CAMPAIGN_'.$name);
+        if (is_string($tag)&&$configured!==false&&$configured!==''&&$tag===$configured&&is_string($candidate)&&ctype_digit($candidate)) {
+            if ($campaign!==null&&$campaign!==$candidate) return;
+            $campaign=$candidate;
+        }
+    }
+    if ($campaign===null) return;
+    attributionOperation(static function(AttributionStore $store) use ($id,$bookingId,$campaign,$source,$tag,$lead) {
+        try {$store->linkLead($id,$store->touch($campaign,is_string($source)?$source:null,$tag,is_string($lead['yclid']??null)?$lead['yclid']:null));}
+        catch (\RuntimeException $e) { /* Existing immutable lead link is retained. */ }
+        $store->linkBooking($bookingId,$id);
+    });
+}

@@ -10,7 +10,7 @@ function renderAdvertisingDashboard(array $data): string {
     $h='<section class="ad-dashboard" aria-label="Рекламная аналитика"><header><h2>Рекламная аналитика</h2><p>'.$e($data['from']??'').' — '.$e($data['to']??'').'</p><small>Обновлено: '.$e($data['updated_at']??'Нет данных').'</small></header><div class="ad-kpis">';
     foreach ($kpis as $key=>$label) {
         $h.='<article><span>'.$e($label).'</span><strong>'.$fmt($data['totals'][$key]??null).'</strong>';
-        $delta=$data['comparison'][$key]['percent']??null;
+        $delta=$data['comparison'][$key]['percent_change']??null;
         if (is_numeric($delta)) $h.='<small>К прошлому периоду: '.$fmt($delta,'%').'</small>';
         $h.='</article>';
     }

@@ -19,12 +19,12 @@ exit(runScheduledRefresh(static function(): void {
         $from=$today->modify("-$start days")->format('Y-m-d');
         $to=$today->modify("-$end days")->format('Y-m-d');
         refreshWebsiteSnapshot($from,$to,$goals);
-        try {loadCombinedReport(period($from,$to),$goals,runtimeProfiles(),dirname(__DIR__,2).'/api/data',[],true);}
+        try {loadCombinedReport(period($from,$to),$goals,runtimeProfiles(),dirname(__DIR__,2).'/api/data',runtimeTags(),true);}
         catch (\Throwable $e) {error_log('Analytics scheduled sources: '.get_class($e));}
     }
     drainWebsiteQueue($goals,static function(string $from,string $to) use ($goals): bool {
         try {
-            $r=loadCombinedReport(period($from,$to),$goals,runtimeProfiles(),dirname(__DIR__,2).'/api/data',[],true);
+            $r=loadCombinedReport(period($from,$to),$goals,runtimeProfiles(),dirname(__DIR__,2).'/api/data',runtimeTags(),true);
             foreach (['direct','crm','metrica'] as $name) if (($r['sources'][$name]??null)!=='Актуально') return false;
             return true;
         } catch (\Throwable $e) {error_log('Analytics queued sources: '.get_class($e));return false;}

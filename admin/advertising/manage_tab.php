@@ -10,7 +10,7 @@ function analyticsTabVisible(callable $authorize): bool {
 }
 function analyticsTab(array $query,array $goals,string $csrf,callable $authorize,?array $advertising=null,array $filters=[],array $options=[]): string {
     if (!analyticsTabVisible($authorize)) return '';
-    $html='<link rel="stylesheet" href="/admin/advertising/manage_theme.css"><section class="clio-analytics" aria-label="Аналитика">';
+    $html='<link rel="stylesheet" href="/admin/advertising/dashboard.css"><link rel="stylesheet" href="/admin/advertising/manage_theme.css"><section class="clio-analytics" aria-label="Аналитика">';
     $html.=renderWebsiteHome($query,$goals,$authorize,$csrf);
     if ($authorize('advertising_finance')===true) {
         if ($filters) $html.=renderAdvertisingFilters($filters,$options,'index.php',$csrf);

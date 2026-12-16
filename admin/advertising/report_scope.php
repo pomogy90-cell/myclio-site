@@ -23,6 +23,11 @@ function scopeSources(array $snap,array $filters,array $tags): array {
             return ($campaign===null||($links[$r['id']]??null)===$campaign)&&($service===null||in_array($service,$services,true));
         }));
     }
+    // Preserve unknown attribution as unavailable, rather than a false zero.
+    if ($campaign!==null && is_array($crm['items']??null)) {
+        // Selected campaign totals represent only explicitly linked journal records.
+        $crm['scope_linked_only']=true;
+    }
     return $snap;
 }
 function scopedProfiles(array $profiles,array $filters): array {

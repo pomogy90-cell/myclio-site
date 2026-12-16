@@ -2,7 +2,7 @@
 declare(strict_types=1);
 namespace Myclio\Advertising;
 if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
-require_once __DIR__.'/website_queue.php';
+require_once __DIR__.'/runtime.php';
 function websiteGoals(): array {
     $out=[];
     foreach (['Успешная запись'=>'MYCLIO_METRICA_BOOKING_GOAL','Переход к записи'=>'MYCLIO_METRICA_OPEN_BOOKING_GOAL','Нажатие телефона'=>'MYCLIO_METRICA_PHONE_CLICK_GOAL'] as $label=>$env) {
@@ -19,6 +19,14 @@ exit(runScheduledRefresh(static function(): void {
         $from=$today->modify("-$start days")->format('Y-m-d');
         $to=$today->modify("-$end days")->format('Y-m-d');
         refreshWebsiteSnapshot($from,$to,$goals);
+        try {loadCombinedReport(period($from,$to),$goals,runtimeProfiles(),dirname(__DIR__,2).'/api/data',[],true);}
+        catch (\Throwable $e) {error_log('Analytics scheduled sources: '.get_class($e));}
     }
-    drainWebsiteQueue($goals);
+    drainWebsiteQueue($goals,static function(string $from,string $to) use ($goals): bool {
+        try {
+            $r=loadCombinedReport(period($from,$to),$goals,runtimeProfiles(),dirname(__DIR__,2).'/api/data',[],true);
+            foreach (['direct','crm','metrica'] as $name) if (($r['sources'][$name]??null)!=='Актуально') return false;
+            return true;
+        } catch (\Throwable $e) {error_log('Analytics queued sources: '.get_class($e));return false;}
+    });
 },privateAdvertisingDirectory()));

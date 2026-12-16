@@ -14,6 +14,7 @@ function sourceSnapshots(string $from,string $to,array $goals,array $profiles,st
     $key=hash('sha256',json_encode([$from,$to,$ids],JSON_THROW_ON_ERROR));
     $loaders=[
         'direct'=>static function() use ($from,$to,$ids) {
+            if (!$ids) return ['complete'=>false,'retryable'=>false];
             $c=configuration();
             $r=(new DirectClient((string)$c['direct_token'],$c['direct_login']))->report($from,$to,$ids);
             return ['complete'=>$r['state']==='ready','retryable'=>$r['state']==='pending','report'=>$r];
@@ -68,13 +69,21 @@ function enrichPeriod(array $base,array $sources,string $from,string $to,array $
     for ($d=new \DateTimeImmutable($from);$d->format('Y-m-d')<=$to;$d=$d->modify('+1 day')) {
         $day=$d->format('Y-m-d');
         $cost=null;
-        if (($direct['state']??null)==='ready') {
+        if ($profiles && ($direct['state']??null)==='ready') {
             $cost=0.0;
             foreach ($direct['rows']??[] as $r) if (($r['Date']??null)===$day) $cost=$cost===null||!is_numeric($r['Cost']??null)?null:$cost+(float)$r['Cost'];
         }
         $l=is_array($leads)?crmSummary($leads,$day,$day):[];
         $f=is_array($items)?journalFinance($items,$links??[],$day,$day):[];
         $daily[]=['date'=>$day,'visits'=>$visits[$day]??null,'cost'=>$cost,'bookings'=>$l['bookings']??null,'confirmed_bookings'=>$l['confirmed_bookings']??null,'revenue'=>$f['revenue']??null];
+    }
+    if (!empty($crm['scope_linked_only'])) {
+        // Linked subset is not proof of complete campaign revenue.
+        foreach (['revenue','remuneration','paid_visits','completed_visits','balance_before_other_costs'] as $k) $base['totals'][$k]=null;
+        foreach ($base['campaigns'] as &$row) foreach (['revenue','remuneration','paid_visits','completed_visits','balance_before_other_costs'] as $k) $row[$k]=null;
+        unset($row);
+        foreach ($daily as &$day) $day['revenue']=null;
+        unset($day);
     }
     $base['daily']=$daily;
     $base['funnel']=array_intersect_key($base['totals'],array_flip(['bookings','confirmed_bookings','completed_visits']));

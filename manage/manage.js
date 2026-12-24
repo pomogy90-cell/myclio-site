@@ -487,6 +487,7 @@ function itemsOfDay(d){
   Object.keys(S.items).forEach(function(id){
     var it = S.items[id];
     if (it.deleted || it.date !== d) return;
+    if (isRental(it) && it.state === 'canceled') return; /* отмена освобождает время в сетке */
     if (S.fSpec === '__nospec__') { if (it.spec && specInList(it.spec)) return; }
     else if (S.fSpec && it.spec !== S.fSpec) return;
     if (S.fDir === '__other__') { if (dirInList(it.dir)) return; }
@@ -731,6 +732,13 @@ function miniCalPick(){
 
 /* ---- сетка «День»: время вертикально, специалисты горизонтально ---- */
 function evHtml(it, narrow, posStyle, showSpec){
+  if (isRental(it)) {
+    var posR = posStyle || '';
+    var hR = Math.max(24, (t2m(it.end)-t2m(it.start))/60*hh() - 3);
+    return '<div class="mng-ev mng-rent' + (it.state === 'canceled' ? ' st-canceled' : '') + '" data-bid="' + it.id + '" style="' + posR + 'top:' + ((t2m(it.start) - WORK_START*60)/60*hh()) + 'px;height:' + hR + 'px">' +
+      '<b>АРЕНДА</b><span class="t">' + esc(it.start) + '–' + esc(it.end) + '</span>' +
+      '<small>' + esc(rub(it.amount || 0) + ' | ' + (rentalPaid(it) ? 'Внесено' : 'Не внесено')) + '</small></div>';
+  }
   var st = it.status;
   var tint = (st === 'canceled' || st === 'noshow') ? '' : ' tint-' + dirTint(it.dir);
   var ico = (st === 'done') ? '<span class="sic">✓</span>' : (st === 'planned' ? '<span class="sic pl">•</span>' : '');
@@ -1034,10 +1042,12 @@ function renderListHtml(){
     var off = (it.status === 'canceled' || it.status === 'noshow');
     var dkb = (it.src === 'dikidi') ? ' <span class="dkb" title="Импортировано из DIKIDI">D</span>' : '';
     var wrn = (it.needinfo && it.needinfo.length) ? ' <span class="dkb dk-w" title="Требуется уточнение данных">!</span>' : '';
-    h += '<div class="mng-lr' + (off ? ' off' : '') + '" data-bid="' + it.id + '">' +
+    var listName = isRental(it) ? 'АРЕНДА' : (it.client || 'Клиент');
+    var listSvc = isRental(it) ? rentalLabel(it) : svcLine(it);
+    h += '<div class="mng-lr' + (off ? ' off' : '') + (isRental(it) ? ' mng-rent-row' : '') + '" data-bid="' + it.id + '">' +
       '<div class="lt">' + esc(it.start) + '<br><span style="color:var(--mut);font-weight:700">' + esc(it.end) + '</span></div>' +
-      '<div class="li"><div class="ln">' + esc(it.client || 'Клиент') + dkb + wrn + '</div>' +
-      '<div class="ls">' + esc(svcLine(it)) + '</div></div>' +
+      '<div class="li"><div class="ln">' + esc(listName) + dkb + wrn + '</div>' +
+      '<div class="ls">' + esc(listSvc) + '</div></div>' +
       '<div class="lsp"><span class="dot" style="background:' + specColor(it.spec) + '"></span>' + esc(it.spec) + '</div>' +
       '<span class="mng-st stt-' + it.status + '">' + ST_SHORT[it.status] + '</span></div>';
   });
@@ -1125,9 +1135,16 @@ function settingsSheet(){
 }
 
 /* ================= КАРТОЧКА ЗАПИСИ (нижняя шторка) ================= */
+function isRental(it){ return !!(it && (it.kind === 'rental' || it.rental)); }
+function rentalPaid(it){ return !!(it && (it.paid || (it.pay && it.amount != null))); }
+function rentalLabel(it){
+  var sum = (it.amount != null ? it.amount : 0);
+  return 'АРЕНДА | ' + it.start + '–' + it.end + ' | ' + rub(sum) + ' | ' + (rentalPaid(it) ? 'Внесено' : 'Не внесено');
+}
 function statusOf(it){
   if (it.state === 'canceled') return 'canceled';
   if (it.state === 'noshow') return 'noshow';
+  if (isRental(it)) return rentalPaid(it) ? 'paid' : 'planned';
   if (it.reward != null) return 'done';
   if (it.amount != null && it.pay) return 'paid';
   if (it.done) return 'service';
@@ -1156,6 +1173,8 @@ function freeSlots(spec, date, dur){
 }
 function openCard(bid, soft, prefill){
   var it = bid ? S.items[bid] : null;
+  if (it && isRental(it)) { openRentalCard(it, prefill); return; }
+  if (!bid && prefill && prefill.rental) { openRentalCard(null, prefill); return; }
   var isNew = !it;
   if (isNew) {
     it = {id:'', date:(prefill&&prefill.date)||S.date, start:(prefill&&prefill.start)||'12:00', end:(prefill&&prefill.end)||'13:00',
@@ -1217,9 +1236,11 @@ function openCard(bid, soft, prefill){
   }
 
   ovl.innerHTML =
-  '<div class="mng-card" id="mngCardModal" data-bid="' + esc(it.id) + '">' +
+    '<div class="mng-card" id="mngCardModal" data-bid="' + esc(it.id) + '">' +
     '<div class="mng-grip" id="mcGrip"></div>' +
     '<button class="mng-x" id="mcX">✕</button>' +
+    (S.panel && isNew ? '<div class="mng-seg mng-rent-tabs" id="mcKindTabs"><button type="button" class="on" data-kind="book">Запись</button><button type="button" data-kind="rent">Аренда</button></div>' : '') +
+
     '<div class="dt">' + esc(dRus(it.date)) + ' · ' + esc(it.start) + '–' + esc(it.end) + ' &nbsp;<span class="mng-st stt-' + st + '">' + ST_RU[st] + '</span></div>' +
     '<h2>' + (isNew ? 'Новая запись' : esc(svcLine(it))) + '</h2>' +
     (isNew ? '' : '<div class="who">Специалист: ' + esc(it.spec) + '<br>Клиент: ' + esc(it.client || '—') +
@@ -1465,6 +1486,138 @@ function openCard(bid, soft, prefill){
     });
   };
   if (soft !== true) { var md = $('mcDone'); if (md && !isNew) md.focus(); }
+  var tabs = document.getElementById('mcKindTabs');
+  if (tabs) {
+    Array.prototype.forEach.call(tabs.querySelectorAll('button'), function(btn){
+      btn.onclick = function(){
+        if (btn.dataset.kind !== 'rent') return;
+        var pre = {
+          date: ($('mcDate') && $('mcDate').value) || it.date,
+          start: ($('mcStart') && $('mcStart').value) || it.start,
+          spec: ($('mcSpec') && $('mcSpec').value) || it.spec,
+          end: it.end
+        };
+        ovl.remove();
+        openRentalCard(null, pre);
+      };
+    });
+  }
+}
+
+function openRentalCard(it, prefill){
+  if (!S.panel) { toast('Аренда доступна в административной панели'); return; }
+  var isNew = !it;
+  if (isNew) {
+    var st0 = (prefill && prefill.start) || '12:00';
+    var end0 = (prefill && prefill.end) || m2t(Math.min(t2m(st0) + 60, WORK_END * 60));
+    it = {id:'', kind:'rental', date:(prefill && prefill.date) || S.date, start:st0, end:end0,
+      spec:(prefill && prefill.spec) || S.fSpec || '', amount:0, pay:null, paid:0, state:'', history:[]};
+  }
+  var old = document.getElementById('mngOvl'); if (old) old.remove();
+  var ovl = document.createElement('div');
+  ovl.className = 'mng-ovl'; ovl.id = 'mngOvl';
+  var specOpts = S.meta.specialists.map(function(s){ return '<option' + (it.spec===s?' selected':'') + '>' + esc(s) + '</option>'; }).join('');
+  if (it.spec && S.meta.specialists.indexOf(it.spec) < 0) specOpts = '<option selected>' + esc(it.spec) + '</option>' + specOpts;
+  function timeOpts(sel, fromMin){
+    var h = '', on = false;
+    for (var tm = fromMin; tm <= WORK_END*60; tm += 10) {
+      if (sel === m2t(tm)) on = true;
+      h += '<option' + (sel===m2t(tm)?' selected':'') + '>' + m2t(tm) + '</option>';
+    }
+    if (!on) h = '<option selected>' + esc(sel) + '</option>' + h;
+    return h;
+  }
+  var paid = rentalPaid(it);
+  ovl.innerHTML =
+    '<div class="mng-card" id="mngCardModal" data-bid="' + esc(it.id) + '">' +
+    '<div class="mng-grip" id="mcGrip"></div>' +
+    '<button class="mng-x" id="mcX">✕</button>' +
+    (isNew ? '<div class="mng-seg mng-rent-tabs" id="mcKindTabs"><button type="button" data-kind="book">Запись</button><button type="button" class="on" data-kind="rent">Аренда</button></div>' : '') +
+    '<div class="dt">' + esc(dRus(it.date)) + ' · ' + esc(it.start) + '–' + esc(it.end) + '</div>' +
+    '<h2>Аренда кабинета</h2>' +
+    '<div class="mng-frm2">' +
+      '<div class="full"><label class="mng-lbl">Специалист</label><select class="mng-inp" id="rnSpec">' + specOpts + '</select></div>' +
+      '<div><label class="mng-lbl">Дата</label><input class="mng-inp" type="date" id="rnDate" value="' + esc(it.date) + '"></div>' +
+      '<div><label class="mng-lbl">Начало</label><select class="mng-inp" id="rnStart">' + timeOpts(it.start, WORK_START*60) + '</select></div>' +
+      '<div><label class="mng-lbl">Окончание</label><select class="mng-inp" id="rnEnd">' + timeOpts(it.end, WORK_START*60 + 10) + '</select></div>' +
+      '<div><label class="mng-lbl">Стоимость, ₽</label><input class="mng-inp" id="rnAmount" type="number" min="0" step="1" value="' + (it.amount!=null?it.amount:'0') + '"></div>' +
+    '</div>' +
+    '<label class="mng-check" id="rnPaidW"><input type="checkbox" id="rnPaid"' + (paid?' checked':'') + '><span>Деньги внесены</span></label>' +
+    '<label class="mng-lbl">Способ оплаты</label>' +
+    '<div class="mng-radio" id="rnPayBox">' +
+      '<label><input type="radio" name="rnPay" value="cash"' + (it.pay==='cash'?' checked':'') + '><span>Наличные</span></label>' +
+      '<label><input type="radio" name="rnPay" value="sbp"' + (it.pay==='sbp'?' checked':'') + '><span>Перевод (СБП)</span></label>' +
+    '</div>' +
+    '<div class="mng-actions">' +
+      '<button class="mng-btn gold" id="rnSave" style="flex:1;padding:13px">Сохранить</button>' +
+      '<button class="mng-btn" id="rnBack">Отмена</button>' +
+      (!isNew && it.state !== 'canceled' ? '<button class="mng-btn" id="rnCancel">Отменить аренду</button>' : '') +
+    '</div></div>';
+  root.appendChild(ovl);
+  S.dirty = false;
+  var $ = function(id){ return document.getElementById(id); };
+  function syncPay(){
+    var on = $('rnPaid').checked;
+    $('rnPaidW').className = 'mng-check';
+    Array.prototype.forEach.call(ovl.querySelectorAll('input[name="rnPay"]'), function(r){ r.disabled = !on; });
+  }
+  $('rnPaid').onchange = syncPay; syncPay();
+  $('mcX').onclick = function(){ ovl.remove(); S.dirty = false; };
+  $('rnBack').onclick = function(){ ovl.remove(); S.dirty = false; };
+  ovl.onclick = function(e){ if (e.target === ovl) { ovl.remove(); S.dirty = false; } };
+  var tabs = document.getElementById('mcKindTabs');
+  if (tabs) {
+    Array.prototype.forEach.call(tabs.querySelectorAll('button'), function(btn){
+      btn.onclick = function(){
+        if (btn.dataset.kind !== 'book') return;
+        var pre = {date:$('rnDate').value, start:$('rnStart').value, end:$('rnEnd').value, spec:$('rnSpec').value};
+        ovl.remove();
+        openCard(null, false, pre);
+      };
+    });
+  }
+  function collect(extra){
+    var payEl = ovl.querySelector('input[name="rnPay"]:checked');
+    var data = {
+      action: 'save_rental',
+      id: it.id || '',
+      spec: $('rnSpec').value,
+      date: $('rnDate').value,
+      start: $('rnStart').value,
+      end: $('rnEnd').value,
+      amount: Math.max(0, parseInt($('rnAmount').value, 10) || 0),
+      paid: $('rnPaid').checked ? 1 : 0,
+      pay: ($('rnPaid').checked && payEl) ? payEl.value : null,
+      state: it.state || ''
+    };
+    if (extra) for (var k in extra) data[k] = extra[k];
+    return data;
+  }
+  function doSave(extra){
+    var data = collect(extra);
+    if (t2m(data.end) <= t2m(data.start)) { toast('Окончание должно быть позже начала'); return; }
+    if (data.paid && !data.pay) { toast('Укажите способ оплаты'); return; }
+    $('rnSave').disabled = true;
+    api(null, data).then(function(j){
+      S.version = j.version;
+      S.items[j.item.id] = j.item;
+      if (j.cash) { S.cash = j.cash; S.cashStamp = cashStamp(j.cash); }
+      S.dirty = false;
+      ovl.remove();
+      refreshViews(); updateBadges();
+      toast(extra && extra.state === 'canceled' ? 'Аренда отменена' : 'Сохранено');
+    }).catch(function(e){
+      $('rnSave').disabled = false;
+      toast(e.msg || 'Не сохранилось');
+    });
+  }
+  $('rnSave').onclick = function(){ doSave(); };
+  var c = $('rnCancel');
+  if (c) c.onclick = function(){
+    askYes('Отмена аренды', 'Отменить аренду? Время освободится. Если оплата уже была внесена, связанное поступление будет снято по правилам кассы, история сохранится.', 'Отменить аренду', function(){
+      doSave({state:'canceled'});
+    });
+  };
 }
 
 /* ================= НЕЗАВЕРШЁННЫЕ ================= */
@@ -1510,7 +1663,9 @@ function balItems(){
     var it = S.items[id];
     if (it.deleted || it.state) return;                 /* отменённые/неявка — не в деньгах */
     if (it.date < from || it.date > to) return;
-    if (it.amount == null && it.reward == null) return; /* по записи ещё нет денег */
+    if (isRental(it)) {
+      if (!rentalPaid(it) && !(it.amount > 0)) return; /* пустая неоплаченная без суммы не нужна в деньгах */
+    } else if (it.amount == null && it.reward == null) return; /* по записи ещё нет денег */
     if (S.bal.fSpec && it.spec !== S.bal.fSpec) return;
     if (S.bal.fPay && it.pay !== S.bal.fPay) return;
     out.push(it);
@@ -1848,7 +2003,17 @@ function renderBal(){
   var r = balRange();
   var items = balItems();
   var sumA = 0, sumR = 0, byPay = {cash:0,qr:0,sbp:0,term:0}, bySpec = {};
+  var rentPaid = 0, rentDebt = 0, rentRows = [];
   items.forEach(function(it){
+    if (isRental(it)) {
+      rentRows.push(it);
+      if (rentalPaid(it)) {
+        rentPaid += it.amount || 0;
+        sumA += it.amount || 0;
+        if (it.pay && it.amount) byPay[it.pay] += it.amount;
+      } else rentDebt += it.amount || 0;
+      return;
+    }
     var a = it.amount || 0, rw = it.reward || 0;
     sumA += a; sumR += rw;
     if (it.pay && a) byPay[it.pay] += a;
@@ -1860,7 +2025,7 @@ function renderBal(){
   var g = S.bal.group || 'svc';
   var keyOf = g === 'spec' ? function(it){ return it.spec || '— без специалиста —'; }
             : g === 'pay'  ? function(it){ return it.pay ? PAY_RU[it.pay] : '— не указан —'; }
-            :                function(it){ return it.service || '—'; };
+            :                function(it){ return isRental(it) ? 'Аренда кабинетов' : (it.service || '—'); };
   var gmap = {}, gorder = [];
   items.forEach(function(it){
     var k = keyOf(it);
@@ -1914,6 +2079,10 @@ function renderBal(){
       '<div>СБП: <b>' + rub(byPay.sbp) + '</b></div><div>Терминал: <b>' + rub(byPay.term) + '</b></div>' +
     '</div>' +
     (specRows ? '<div class="mng-chips">' + specRows + '</div>' : '') +
+    (rentRows.length ? '<div class="mng-bgrp" style="padding:12px 14px;margin-bottom:12px"><b>Аренда кабинетов</b>' +
+      '<div class="mng-chips"><div>Внесено: <b>' + rub(rentPaid) + '</b></div><div>Задолженность: <b>' + rub(rentDebt) + '</b></div></div>' +
+      rentRows.map(function(it){ return '<div class="mng-lr mng-rent-row" data-bid="' + it.id + '"><div class="li"><div class="ln">' + esc(rentalLabel(it)) + '</div><div class="ls">' + esc(dRus(it.date) + ' · ' + (it.spec||'')) + '</div></div></div>'; }).join('') +
+      '</div>' : '') +
     (items.length ? groupsHtml : '<div class="mng-empty">За выбранный период денежных операций нет.</div>') +
     cashHtml(r); /* блок «Касса» — внизу, после всех финансовых показателей */
   bindCash(body);
@@ -1929,6 +2098,9 @@ function renderBal(){
   document.getElementById('bPay').onchange = function(){ S.bal.fPay = this.value; renderBal(); };
   Array.prototype.forEach.call(body.querySelectorAll('tr.r'), function(tr){
     tr.onclick = function(){ openCard(tr.dataset.bid); };
+  });
+  Array.prototype.forEach.call(body.querySelectorAll('.mng-rent-row'), function(r){
+    r.onclick = function(){ openCard(r.dataset.bid); };
   });
 }
 
@@ -2100,7 +2272,10 @@ var EV_META = {
   cash_deposit:  {i:'💵', c:'green',  ru:'Касса: ручное внесение'},
   update:        {i:'🔄', c:'blue',   ru:'Обновление из DIKIDI'},
   gcal_conflict: {i:'⚡', c:'red',    ru:'Конфликт расписания (DIKIDI)'},
-  gcal_notice:   {i:'📌', c:'amber',  ru:'Требует проверки (DIKIDI)'}
+  gcal_notice:   {i:'📌', c:'amber',  ru:'Требует проверки (DIKIDI)'},
+  rental_create: {i:'🟧', c:'orange', ru:'Создана аренда кабинета'},
+  rental_edit:   {i:'🟧', c:'orange', ru:'Аренда изменена'},
+  rental_cancel: {i:'🟧', c:'orange', ru:'Аренда отменена'}
 };
 var EV_C_HEX = {green:'#6d9350', blue:'#7d8ca8', orange:'#c27a3a', red:'#b3543f', gray:'#8a8578', amber:'#c1912f'};
 var SRC_RU = {panel:'Админ-панель', app:'Приложение', web:'Браузер', site:'Сайт', dikidi:'DIKIDI'};

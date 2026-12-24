@@ -52,12 +52,13 @@ function hist_log($type, $obj, $oid, $title, $info, $user, $src, $extra = []){
     $buf['items'][] = $ev;
     if (count($buf['items']) > 300) $buf['items'] = array_slice($buf['items'], -300);
     jwrite($F_EV, $buf);
-    push_later($ev); /* системные пуши команде — отправятся после ответа клиенту */
+    if (empty($extra['nopush'])) push_later($ev); /* системные пуши команде — отправятся после ответа клиенту */
     return $ev;
 }
 
 /* ----- FCM: системные push-уведомления (общий модуль api/fcm-push.php) ----- */
 require_once __DIR__ . '/fcm-push.php';
+require_once __DIR__ . '/rental-lib.php';
 /* отложенная отправка: сначала отдаём ответ клиенту, потом шлём пуши */
 $PENDING_PUSH = [];
 function push_later($ev){ global $PENDING_PUSH; $PENDING_PUSH[] = $ev; }
@@ -78,14 +79,45 @@ function book_info($it){
 /* снимок записи для журнала (все поля, включая финансы) */
 function book_snap($it){
     $s = [];
-    foreach (['date','start','end','client','phone','dir','service','services','spec','comment','done','amount','pay','reward','state','src','needinfo','price_src'] as $k)
+    foreach (['date','start','end','client','phone','dir','service','services','spec','comment','done','amount','pay','reward','state','src','needinfo','price_src','kind','paid','cash_at','fin_id'] as $k)
         $s[$k] = $it[$k] ?? null;
     return $s;
 }
 
-/* ----- блокировка-хранилище записей ----- */
-function book_load(){ global $F_BOOK; $b = jread($F_BOOK, []); if (!isset($b['version'])) $b = ['version'=>0,'seq'=>0,'items'=>[]]; return $b; }
-function book_save($b){ global $F_BOOK; jwrite($F_BOOK, $b); }
+/* ----- блокировка-хранилище записей (эксклюзивный flock на время запросa) ----- */
+$BOOK_FP = null;
+function book_fp(){
+    global $F_BOOK, $BOOK_FP, $DATA;
+    if ($BOOK_FP) return $BOOK_FP;
+    if (!is_dir($DATA)) @mkdir($DATA, 0750, true);
+    if (!file_exists($F_BOOK)) @file_put_contents($F_BOOK, json_encode(['version'=>0,'seq'=>0,'items'=>[]], JSON_UNESCAPED_UNICODE));
+    $BOOK_FP = fopen($F_BOOK, 'c+');
+    if ($BOOK_FP) flock($BOOK_FP, LOCK_EX);
+    return $BOOK_FP;
+}
+function book_unlock(){
+    global $BOOK_FP;
+    if ($BOOK_FP) { flock($BOOK_FP, LOCK_UN); fclose($BOOK_FP); $BOOK_FP = null; }
+}
+register_shutdown_function('book_unlock');
+function book_load(){
+    $fp = book_fp();
+    if (!$fp) { $b = ['version'=>0,'seq'=>0,'items'=>[]]; return $b; }
+    rewind($fp);
+    $raw = stream_get_contents($fp);
+    $b = json_decode((string)$raw, true);
+    if (!is_array($b) || !isset($b['version'])) $b = ['version'=>0,'seq'=>0,'items'=>[]];
+    if (!isset($b['items']) || !is_array($b['items'])) $b['items'] = [];
+    return $b;
+}
+function book_save($b){
+    $fp = book_fp();
+    if (!$fp) return;
+    rewind($fp);
+    ftruncate($fp, 0);
+    fwrite($fp, json_encode($b, JSON_UNESCAPED_UNICODE));
+    fflush($fp);
+}
 
 /* ----- касса: накопительный учёт наличных -----
    Остаток = начальный остаток + поступления наличными (за вычетом вознаграждения мастера)
@@ -132,11 +164,12 @@ function cash_receipts($b, $from){
         if (!$ct || $ct < $from) continue;             /* оплата внесена до старта учёта */
         $in += $a;
         /* 28.11-В16: вознаграждение мастеру из наличных выдаётся сразу и в кассу не попадает */
-        $r = min($a, max(0, (int)($it['reward'] ?? 0)));
+        $r = is_rental($it) ? 0 : min($a, max(0, (int)($it['reward'] ?? 0)));
         $rw += $r;
         /* 28.11-В17 (ТЗ-5 п.4): поступление — отдельная строка истории кассы */
         $svc = '';
-        if (!empty($it['services']) && is_array($it['services'])) {
+        if (is_rental($it)) $svc = 'Аренда кабинетов';
+        elseif (!empty($it['services']) && is_array($it['services'])) {
             $svc = (string)$it['services'][0];
             if (count($it['services']) > 1) $svc .= ' +' . (count($it['services']) - 1);
         } else $svc = (string)($it['service'] ?? '');
@@ -195,12 +228,17 @@ $PAY_RU = ['cash'=>'Наличные','qr'=>'QR-код','sbp'=>'СБП','term'=>
 /* ----- статус записи (вычисляемый) ----- */
 function eff_status($it){
     if (!empty($it['state'])) return $it['state']; /* canceled | noshow */
+    if (is_rental($it)) {
+        if (!empty($it['paid']) && !empty($it['pay'])) return 'paid';
+        return 'planned';
+    }
     if (isset($it['reward']) && $it['reward'] !== null) return 'done';
     if (isset($it['amount']) && $it['amount'] !== null && !empty($it['pay'])) return 'paid';
     if (!empty($it['done'])) return 'service';
     return 'planned';
 }
 function unfinished_reasons($it, $now){
+    if (is_rental($it)) return []; /* аренда не требует расчёта услуги и вознаграждения */
     if (!empty($it['state'])) return [];
     $end = strtotime(($it['date'] ?? '') . ' ' . ($it['end'] ?? '00:00'));
     if (!$end || $end >= $now) return [];
@@ -435,6 +473,8 @@ if ($action === 'save') {
     $comm   = mb_substr(trim((string)($body['comment'] ?? '')), 0, 500);
     if ($serv === '') out(['ok'=>false,'err'=>'Укажите услугу.'], 400);
     if ($spec === '') out(['ok'=>false,'err'=>'Укажите специалиста.'], 400);
+    $hit = rental_overlap_find($b['items'], $date, $start, $end, $spec, $id);
+    if ($hit && is_rental($hit)) out(['ok'=>false,'err'=>'Это время занято арендой кабинета.'], 409);
 
     /* мульти-услуги: services[] — полный список, service — первая (основная) */
     $services = [];
@@ -484,6 +524,7 @@ if ($action === 'save') {
     foreach ($b['items'] as $i => $x) if (($x['id'] ?? '') === $id) { $idx = $i; break; }
     if ($idx === null) out(['ok'=>false,'err'=>'Запись не найдена.'], 404);
     $old = $b['items'][$idx];
+    if (is_rental($old)) out(['ok'=>false,'err'=>'Аренду кабинета сохраняйте через вкладку «Аренда».'], 400);
 
     /* история: сравниваем поля */
     $hist = [];
@@ -742,22 +783,157 @@ if ($action === 'cash_deposit') {
     out(['ok'=>true, 'cash'=>cash_public($cash, book_load())]);
 }
 
+/* ================= SAVE_RENTAL: аренда кабинета (только админ-панель по смыслу ТЗ) =================
+   Мастерских ролей в этой версии API нет: любой токен модуля может править журнал.
+   Финансовые полномочия не расширяются — оплата аренды идёт теми же полями кассы, что и запись. */
+if ($action === 'save_rental') {
+    $user = $me['name'] !== '' ? $me['name'] : '—';
+    $b = book_load();
+    $now = time();
+    $id = (string)($body['id'] ?? '');
+    $isNew = ($id === '');
+    $date = (string)($body['date'] ?? '');
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) out(['ok'=>false,'err'=>'Неверная дата.'], 400);
+    $start = (string)($body['start'] ?? '');
+    $end   = (string)($body['end'] ?? '');
+    if (!preg_match('/^\d{2}:\d{2}$/', $start) || !preg_match('/^\d{2}:\d{2}$/', $end)) out(['ok'=>false,'err'=>'Неверное время.'], 400);
+    if (strtotime("$date $end") <= strtotime("$date $start")) out(['ok'=>false,'err'=>'Время окончания должно быть позже начала.'], 400);
+    $spec = mb_substr(trim((string)($body['spec'] ?? '')), 0, 40);
+    if ($spec === '') out(['ok'=>false,'err'=>'Укажите специалиста.'], 400);
+    $amountRaw = $body['amount'] ?? 0;
+    if ($amountRaw === '' || $amountRaw === null) $amountRaw = 0;
+    if (!is_numeric($amountRaw) || (int)$amountRaw < 0) out(['ok'=>false,'err'=>'Стоимость не может быть отрицательной.'], 400);
+    $amount = (int)$amountRaw;
+    $paid = !empty($body['paid']);
+    $pay = null;
+    if ($paid) {
+        $pay = in_array(($body['pay'] ?? ''), ['cash','sbp'], true) ? (string)$body['pay'] : '';
+        if ($pay === '') out(['ok'=>false,'err'=>'Укажите способ оплаты: наличные или перевод (СБП).'], 400);
+    }
+    $state = in_array(($body['state'] ?? ''), ['canceled'], true) ? 'canceled' : '';
+    $comment = mb_substr(trim((string)($body['comment'] ?? '')), 0, 500);
+
+    if ($state === '') {
+        $hit = rental_overlap_find($b['items'], $date, $start, $end, $spec, $id);
+        if ($hit) {
+            $what = is_rental($hit) ? 'другой арендой' : 'существующей записью';
+            out(['ok'=>false,'err'=>'Нельзя занять время поверх ' . $what . '.'], 409);
+        }
+    }
+
+    $b['version']++;
+    $ver = $b['version'];
+
+    if ($isNew) {
+        $b['seq']++;
+        $it = [
+            'id'=>'b' . $b['seq'], 'kind'=>'rental', 'rental'=>1,
+            'date'=>$date, 'start'=>$start, 'end'=>$end, 'spec'=>$spec,
+            'client'=>'', 'phone'=>'', 'dir'=>'Аренда кабинетов',
+            'service'=>'Аренда кабинета', 'services'=>['Аренда кабинета'],
+            'comment'=>$comment, 'done'=>0, 'amount'=>$amount, 'pay'=>$pay, 'paid'=>$paid ? 1 : 0,
+            'reward'=>0, 'state'=>$state, 'cash_at'=>null, 'fin_id'=>null,
+            'created_by'=>$user, 'created_at'=>$now, 'updated_by'=>$user, 'updated_at'=>$now,
+            'history'=>[['t'=>$now, 'u'=>$user, 'm'=>'Создана аренда кабинета']],
+            'v'=>$ver,
+        ];
+        if ($state === '' && $paid && $pay === 'cash' && $amount > 0) {
+            $it['cash_at'] = $now;
+            $it['fin_id'] = 'rent-cash-' . $it['id'];
+        } elseif ($state === '' && $paid && $pay === 'sbp' && $amount > 0) {
+            $it['fin_id'] = 'rent-sbp-' . $it['id'];
+        }
+        $b['items'][] = $it;
+        book_save($b);
+        hist_log('rental_create', 'rental', $it['id'], 'Создана аренда кабинета', rental_public_label($it), $user, $me['src'],
+            ['spec'=>$spec, 'after'=>rental_snap($it), 'snap'=>rental_snap($it), 'fin'=> $paid ? 1 : 0, 'nopush'=>1]);
+        out(['ok'=>true, 'version'=>$ver, 'item'=>pub_item($it, $now), 'cash'=>cash_public(cash_load(), $b)]);
+    }
+
+    $idx = null;
+    foreach ($b['items'] as $i => $x) if (($x['id'] ?? '') === $id) { $idx = $i; break; }
+    if ($idx === null) out(['ok'=>false,'err'=>'Аренда не найдена.'], 404);
+    $old = $b['items'][$idx];
+    if (!is_rental($old) || !empty($old['deleted'])) out(['ok'=>false,'err'=>'Это не аренда кабинета.'], 400);
+
+    $it = $old;
+    $it['kind'] = 'rental'; $it['rental'] = 1;
+    $it['date'] = $date; $it['start'] = $start; $it['end'] = $end; $it['spec'] = $spec;
+    $it['comment'] = $comment;
+    $it['amount'] = $amount; $it['pay'] = $pay; $it['paid'] = $paid ? 1 : 0;
+    $it['reward'] = 0; $it['state'] = $state;
+    $it['client'] = ''; $it['phone'] = '';
+    $it['dir'] = 'Аренда кабинетов'; $it['service'] = 'Аренда кабинета'; $it['services'] = ['Аренда кабинета'];
+    $it['updated_by'] = $user; $it['updated_at'] = $now;
+    /* касса: метка ставится один раз при первой наличной оплате; повторное сохранение не создаёт второе поступление.
+       Снятие галочки / смена на СБП / отмена убирают запись из cash_receipts по действующему правилу регистра. */
+    if ($state === '' && $paid && $pay === 'cash' && $amount > 0 && empty($it['cash_at'])) $it['cash_at'] = $now;
+    if ($state === '' && $paid && $amount > 0) $it['fin_id'] = ($pay === 'cash' ? 'rent-cash-' : 'rent-sbp-') . $id;
+    if (!$paid || $state !== '') { /* задолженность или отмена: ссылка на активное поступление снимается, cash_at хранится для истории */ }
+    $it['v'] = $ver;
+
+    $hist = [];
+    if (($old['date'] ?? '') !== $date || ($old['start'] ?? '') !== $start || ($old['end'] ?? '') !== $end)
+        $hist[] = 'Изменено время аренды: ' . $start . '–' . $end;
+    if (($old['spec'] ?? '') !== $spec) $hist[] = 'Изменён специалист: ' . $spec;
+    if ((int)($old['amount'] ?? 0) !== $amount) $hist[] = 'Изменена стоимость: ' . number_format($amount, 0, '', ' ') . ' ₽';
+    $oldPaid = !empty($old['paid']);
+    if ($oldPaid !== $paid) $hist[] = $paid ? 'Деньги внесены' : 'Оплата снята, аренда учтена как задолженность';
+    if (($old['pay'] ?? null) !== $pay && $pay) $hist[] = 'Способ оплаты: ' . ($pay === 'cash' ? 'Наличные' : 'Перевод (СБП)');
+    if ((string)($old['state'] ?? '') !== $state) $hist[] = $state === 'canceled' ? 'Аренда отменена' : 'Аренда возвращена в работу';
+    foreach ($hist as $m) $it['history'][] = ['t'=>$now, 'u'=>$user, 'm'=>$m];
+    if (count($it['history']) > 200) $it['history'] = array_slice($it['history'], -200);
+
+    $b['items'][$idx] = $it;
+    book_save($b);
+    $title = $state === 'canceled' ? 'Аренда отменена' : 'Аренда изменена';
+    hist_log($state === 'canceled' ? 'rental_cancel' : 'rental_edit', 'rental', $id, $title, rental_public_label($it), $user, $me['src'],
+        ['spec'=>$spec, 'before'=>rental_snap($old), 'after'=>rental_snap($it), 'snap'=>rental_snap($it), 'fin'=>1, 'nopush'=>1]);
+    out(['ok'=>true, 'version'=>$ver, 'item'=>pub_item($it, $now), 'cash'=>cash_public(cash_load(), $b)]);
+}
+
+/* ================= SLOTS: свободные окна специалиста с учётом аренды ================= */
+if ($action === 'slots') {
+    $spec = mb_substr(trim((string)($_GET['spec'] ?? $body['spec'] ?? '')), 0, 40);
+    $date = (string)($_GET['date'] ?? $body['date'] ?? '');
+    $dur  = (int)($_GET['dur'] ?? $body['dur'] ?? 60);
+    if ($dur < 1) $dur = 60;
+    if ($spec === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) out(['ok'=>false,'err'=>'Укажите специалиста и дату.'], 400);
+    $b = book_load();
+    $busy = [];
+    foreach ($b['items'] as $it) {
+        if (!rental_busy($it)) continue;
+        if (($it['date'] ?? '') !== $date || ($it['spec'] ?? '') !== $spec) continue;
+        $busy[] = [(int)substr($it['start'],0,2)*60 + (int)substr($it['start'],3,2),
+                   (int)substr($it['end'],0,2)*60 + (int)substr($it['end'],3,2)];
+    }
+    $slots = [];
+    for ($m = 10*60; $m + $dur <= 21*60; $m += 15) {
+        $clash = false;
+        foreach ($busy as $iv) if ($m < $iv[1] && $m + $dur > $iv[0]) { $clash = true; break; }
+        if (!$clash) $slots[] = sprintf('%02d:%02d', intdiv($m, 60), $m % 60);
+        if (count($slots) >= 48) break;
+    }
+    out(['ok'=>true, 'slots'=>$slots, 'dur'=>$dur]);
+}
+
 /* ================= DELETE: удаление записи (любого статуса, со следами в журнале) ================= */
 if ($action === 'delete') {
     $id = (string)($body['id'] ?? '');
     $b = book_load();
     foreach ($b['items'] as $i => $x) {
         if (($x['id'] ?? '') === $id) {
-            $snap = book_snap($x);
-            $info = book_info($x);
+            $snap = is_rental($x) ? rental_snap($x) : book_snap($x);
+            $info = is_rental($x) ? rental_public_label($x) : book_info($x);
             array_splice($b['items'], $i, 1);
             $b['version']++;
             /* tombstone, чтобы клиенты убрали запись */
             $b['items'][] = ['id'=>$id, 'deleted'=>true, 'v'=>$b['version']];
             book_save($b);
-            hist_log('delete', 'booking', $id, 'Запись удалена', $info, $me['name'] ?: '—', $me['src'],
+            hist_log('delete', is_rental($x) ? 'rental' : 'booking', $id, is_rental($x) ? 'Аренда удалена' : 'Запись удалена', $info, $me['name'] ?: '—', $me['src'],
                 ['client'=>$snap['client'] ?? '', 'phone'=>$snap['phone'] ?? '', 'spec'=>$snap['spec'] ?? '',
-                 'service'=>$snap['service'] ?? '', 'del'=>1, 'before'=>$snap, 'snap'=>$snap]);
+                 'service'=>$snap['service'] ?? (is_rental($x) ? 'Аренда кабинетов' : ''), 'del'=>1, 'before'=>$snap, 'snap'=>$snap,
+                 'nopush'=> is_rental($x) ? 1 : 0, 'fin'=> is_rental($x) ? 1 : 0]);
             out(['ok'=>true, 'version'=>$b['version']]);
         }
     }

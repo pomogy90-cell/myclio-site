@@ -43,6 +43,24 @@ $log = $dir . '/leads.jsonl';
 $now = time();
 $ip  = $_SERVER['REMOTE_ADDR'] ?? '';
 
+/* повторная проверка доступности: аренда кабинета закрывает интервал специалиста
+   на полную длительность услуги. Параллельные клиентские заявки друг друга не блокируют. */
+require_once __DIR__ . '/rental-lib.php';
+$bookFile = $dir . '/bookings.json';
+if (is_file($bookFile)) {
+    $bf = fopen($bookFile, 'c+');
+    if ($bf) {
+        flock($bf, LOCK_SH);
+        $book = json_decode((string)stream_get_contents($bf), true);
+        flock($bf, LOCK_UN);
+        fclose($bf);
+        $items = (is_array($book) && isset($book['items']) && is_array($book['items'])) ? $book['items'] : [];
+        if (rental_lead_conflict($items, $fields)) {
+            rej(409, 'slot_rented');
+        }
+    }
+}
+
 if (file_exists($log)) {
     $lines = array_slice(file($log, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [], -300);
     foreach ($lines as $ln) {

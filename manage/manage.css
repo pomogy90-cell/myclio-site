@@ -137,6 +137,11 @@ font-size:9px;line-height:11px;text-align:center;font-weight:900}
 .mng-ev.st-canceled,.mng-ev.st-noshow{--tb:#a89f8e;--tbg:#ece8de;color:#7d7462;opacity:.75}
 .mng-ev.st-canceled b,.mng-ev.st-noshow b{text-decoration:line-through}
 .mng-ev.diminfo small{display:none}
+.mng-ev.mng-rent{--tb:#e07a2f;--tbg:#fde4cc;color:#6a3410;border-left-color:#e07a2f;background:#fde4cc}
+.mng-ev.mng-rent b{letter-spacing:.04em}
+.mng-ev.mng-rent small,.mng-ev.mng-rent .t{white-space:normal;overflow:visible;text-overflow:clip}
+.mng-rent-row{background:#fff4ea}
+.mng-rent-tabs{margin:8px 0 12px}
 
 /* ---- бейджи статусов (светлые) ---- */
 .mng-st{display:inline-block;font-size:11px;font-weight:800;padding:2px 9px;border-radius:999px;border:1px solid}

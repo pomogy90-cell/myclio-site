@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="myclio-panel-key" content="__PANEL_KEY__">
+  <title>MYCLIO ↔ DIKIDI — двусторонний перенос</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="ambient" aria-hidden="true"></div>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand-block">
+        <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+          <path d="M7 12h19l-4-4M33 28H14l4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"/>
+          <rect x="5" y="5" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1" opacity=".38"/>
+          <circle cx="31" cy="9" r="2" fill="currentColor"/>
+        </svg>
+        <div>
+          <div class="eyebrow">ЛОКАЛЬНЫЙ МОСТ · <span id="versionLabel">7.3</span></div>
+          <h1>MYCLIO <span class="brand-arrow">↔</span> DIKIDI</h1>
+        </div>
+      </div>
+      <div class="topbar-meta">
+        <div class="date-chip"><span>ПЕРИОД СИНХРОНИЗАЦИИ · МОСКВА</span><strong id="windowRange">Задайте начало и конец</strong><small id="windowTimezone">[начало; конец)</small></div>
+        <div class="live-chip" id="topStatus"><span class="status-dot" aria-hidden="true"></span><span id="topStatusText">ЗАПУСК</span></div>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <aside class="control-rail" aria-label="Управление синхронизацией">
+        <section class="rail-section connection-section">
+          <div class="section-kicker">РАБОЧИЙ КОНТУР</div>
+          <h2>Две очереди.<br>Оба направления.</h2>
+          <p class="rail-copy">После обновления отдельно показаны записи, которых нет в противоположной системе. Вы решаете по каждой: перенести или не переносить.</p>
+          <div class="connection-list">
+            <div class="connection-row"><span class="connection-led" id="myclioLed"></span><span>MYCLIO</span><strong id="myclioState">проверка</strong></div>
+            <div class="connection-row"><span class="connection-led" id="dikidiLed"></span><span>DIKIDI</span><strong id="dikidiState">чтение + новые</strong></div>
+          </div>
+        </section>
+
+        <section class="rail-section timeframe-section">
+          <div class="section-kicker">ПЕРИОД · EUROPE/MOSCOW</div>
+          <label class="timeframe-label" for="windowStart">Начало, включительно</label>
+          <input class="timeframe-input" id="windowStart" type="datetime-local" step="60">
+          <label class="timeframe-label" for="windowEnd">Конец, исключительно</label>
+          <input class="timeframe-input" id="windowEnd" type="datetime-local" step="60">
+          <p class="timeframe-note" id="timeframeNote">При обновлении панель сама прочитает все даты DIKIDI и MYCLIO. Максимум 31 день.</p>
+        </section>
+
+        <section class="rail-section action-section">
+          <div class="section-kicker">ДЕЙСТВИЯ</div>
+          <button class="button button-secondary" id="refreshButton" type="button">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 7a6.5 6.5 0 1 0 .1 5M16 3v4h-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+            <span>Обновить</span>
+          </button>
+          <button class="button button-primary" id="syncButton" type="button" disabled>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h12M11 6l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+            <span>Перенести выбранную</span>
+          </button>
+          <button class="button button-quiet hidden" id="cancelPendingButton" type="button">Отменить подготовленный перенос</button>
+          <p class="action-hint" id="actionHint">Сначала обновите реестр, затем сами выберите новую запись.</p>
+        </section>
+
+        <section class="rail-section operation-section" aria-live="polite" aria-atomic="true">
+          <div class="section-kicker">СОСТОЯНИЕ ОПЕРАЦИИ</div>
+          <div class="operation-code"><span class="status-dot" id="operationDot"></span><span id="operationCode">STARTING</span></div>
+          <p id="operationMessage">Запускаем панель…</p>
+          <div class="operation-progress hidden" id="operationProgress"><span></span></div>
+        </section>
+
+        <section class="rail-section safety-section">
+          <div class="section-kicker">ГРАНИЦЫ ПИЛОТА</div>
+          <ul class="safety-list">
+            <li>Создаются только новые записи по вашей команде</li>
+            <li>«Добавить всё» требует отдельного подтверждения</li>
+            <li>Существующие записи не отменяются и не удаляются</li>
+            <li>Деньги, оплата и вознаграждение не переносятся</li>
+          </ul>
+        </section>
+      </aside>
+
+      <main class="records-area">
+        <section class="records-header">
+          <div>
+            <div class="section-kicker">ВЫБРАННЫЙ ПЕРИОД</div>
+            <h2>Новые записи в обе стороны</h2>
+          </div>
+          <div class="scan-metrics" aria-label="Сводка чтения">
+            <div><strong id="metricTotal">—</strong><span>в окне</span></div>
+            <div><strong id="metricRead">—</strong><span>прочитано</span></div>
+            <div><strong id="metricEligible">—</strong><span>доступно</span></div>
+          </div>
+        </section>
+
+        <div class="records-toolbar">
+          <div class="filter-tabs registry-tabs" role="tablist" aria-label="Две очереди и совпадения">
+            <button type="button" class="filter-tab active" data-registry="new" role="tab" aria-selected="true">Есть в DIKIDI, нет в MYCLIO <span id="newCount">0</span></button>
+            <button type="button" class="filter-tab" data-registry="myclio_new" role="tab" aria-selected="false">Есть в MYCLIO, нет в DIKIDI <span id="myclioNewCount">0</span></button>
+            <button type="button" class="filter-tab" data-registry="review" role="tab" aria-selected="false">Совпадения и блокировки <span id="reviewCount">0</span></button>
+            <button type="button" class="filter-tab" data-registry="linked" role="tab" aria-selected="false">Уже связаны <span id="linkedCount">0</span></button>
+          </div>
+          <span class="last-refresh" id="lastRefresh">Ещё не обновлялось</span>
+        </div>
+        <div class="direction-toolbar" id="directionToolbar">
+          <div><span class="section-kicker">ТЕКУЩАЯ ОЧЕРЕДЬ</span><strong id="activeDirectionTitle">DIKIDI → MYCLIO</strong><small id="batchHint">Выберите направление MYCLIO у каждой записи перед пакетным переносом.</small></div>
+          <button class="button button-primary" id="addAllButton" type="button" disabled>Добавить всё</button>
+        </div>
+
+        <div class="stale-banner hidden" id="staleBanner" role="status">Данные на экране устарели. Перед новой синхронизацией нажмите «Обновить» — окно будет зафиксировано заново.</div>
+        <div class="coverage-banner hidden" id="coverageBanner" role="status">
+          <strong>Покрытие окна неполное. Создание новых записей заблокировано.</strong>
+          <span id="coverageText"></span>
+          <span class="coverage-dates" id="coverageDates"></span>
+        </div>
+        <div class="write-policy-banner hidden" id="writePolicyBanner" role="note"></div>
+
+        <div class="loading-state" id="loadingState" aria-label="Загрузка записей">
+          <div class="skeleton-row"></div><div class="skeleton-row"></div><div class="skeleton-row"></div>
+        </div>
+        <div class="empty-state" id="emptyState">
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 8h28v32H10zM16 17h16M16 24h16M16 31h9" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
+          <h3>Реестр пока не загружен</h3>
+          <p>Войдите в обе системы и откройте журнал DIKIDI. Нажмите «Обновить»: панель сама последовательно выберет и прочитает каждую дату периода, включая пустые дни.</p>
+        </div>
+
+        <div class="table-wrap hidden" id="tableWrap">
+          <table class="records-table">
+            <thead><tr>
+              <th scope="col"><span class="sr-only">Выбор или проверка</span></th>
+              <th scope="col">Дата / клиент</th>
+              <th scope="col">Контакт</th>
+              <th scope="col">Услуга / специалист</th>
+              <th scope="col">Классификация</th>
+            </tr></thead>
+            <tbody id="recordsBody"></tbody>
+          </table>
+        </div>
+        <div class="empty-state compact hidden" id="filterEmpty"><h3>В этом реестре записей нет</h3><p>Переключитесь на другой реестр. Исходные данные и окно сохранены.</p></div>
+
+        <section class="review-panel hidden" id="reviewPanel" aria-labelledby="reviewTitle">
+          <div class="review-heading">
+            <div><div class="section-kicker">РУЧНОЕ РАЗРЕШЕНИЕ</div><h2 id="reviewTitle">Совпадение не выбрано</h2></div>
+            <span class="review-source mono" id="reviewSourceId"></span>
+          </div>
+          <p class="review-explanation" id="reviewExplanation">Выберите строку в реестре «Дубли и совпадения».</p>
+          <div class="match-selector" id="matchSelectorWrap">
+            <div class="comparison-label">1. Явно выберите запись MYCLIO для сравнения</div>
+            <div id="matchOptions" class="match-options"></div>
+          </div>
+          <div class="comparison-grid">
+            <section class="comparison-side">
+              <div class="comparison-label">DIKIDI · ИСТОЧНИК</div>
+              <dl class="comparison-fields" id="comparisonSource"></dl>
+            </section>
+            <section class="comparison-side">
+              <div class="comparison-label">MYCLIO · СОВПАДЕНИЕ</div>
+              <dl class="comparison-fields" id="comparisonTarget"></dl>
+            </section>
+          </div>
+          <div class="differences-block">
+            <div class="comparison-label">2. Различия полей</div>
+            <div id="differencesList" class="differences-list"></div>
+          </div>
+          <div class="resolution-note hidden" id="resolutionNote"></div>
+          <div class="review-actions" id="reviewActions">
+            <button class="button button-secondary" id="keepMyclioButton" type="button" disabled>Оставить MYCLIO</button>
+            <button class="button button-warning" id="keepDikidiButton" type="button" disabled>Исправить MYCLIO по DIKIDI</button>
+            <button class="button button-quiet" id="postponeButton" type="button">Отложить решение</button>
+          </div>
+          <p class="review-safety">«Оставить MYCLIO» только связывает ID. «Исправить MYCLIO по DIKIDI» открывает выбранную существующую запись, затем требует отдельное подтверждение и выполняет один Save с тем же ID. Удаления и автоматической замены нет.</p>
+        </section>
+      </main>
+
+      <aside class="result-rail">
+        <section class="result-section selected-section">
+          <div class="section-kicker">ВАШ ВЫБОР · НОВАЯ ЗАПИСЬ</div>
+          <div class="selection-empty" id="selectionEmpty">
+            <span class="selection-index">00</span>
+            <h3>Запись не выбрана</h3>
+            <p>Автоматически ничего не переносится. Нажмите «Перенести» у записи в любой из двух очередей.</p>
+          </div>
+          <div class="selection-detail hidden" id="selectionDetail">
+            <div class="selection-date" id="selectedDate">—</div>
+            <div class="selection-time" id="selectedTime">—</div>
+            <h3 id="selectedClient">—</h3>
+            <a class="phone-link" id="selectedPhone" href="tel:">—</a>
+            <dl class="detail-list">
+              <div><dt>Услуга MYCLIO</dt><dd id="selectedService">—</dd></div>
+              <div><dt>Специалист</dt><dd id="selectedStaff">—</dd></div>
+              <div><dt id="selectedSourceLabel">ID источника</dt><dd class="mono" id="selectedSourceId">—</dd></div>
+              <div><dt>Длительность</dt><dd id="selectedDuration">—</dd></div>
+            </dl>
+            <div class="mapping-note" id="mappingNote">Точное соответствие каталога</div>
+          </div>
+        </section>
+
+        <section class="result-section last-sync-section">
+          <div class="last-sync-heading">
+            <div><div class="section-kicker">РЕЗУЛЬТАТ</div><h2>Последняя синхронизация</h2></div>
+            <span class="count-badge" id="addedCount">0</span>
+          </div>
+          <p class="last-sync-message" id="lastSyncMessage">Синхронизация ещё не выполнялась.</p>
+          <div class="added-list" id="addedList"></div>
+          <div class="last-sync-empty" id="lastSyncEmpty"><span>—</span><p>Результаты появятся здесь после обратной проверки противоположной системы.</p></div>
+        </section>
+      </aside>
+    </div>
+
+    <footer class="footer-bar">
+      <span><span class="footer-led"></span> Только локальный адрес 127.0.0.1</span>
+      <span>Дата, время, контакт, услуга, специалист, статус и ID · без сумм и оплаты</span>
+      <span id="modeLabel">ПРОБНАЯ ПАНЕЛЬ · ВЫБРАННЫЙ ПЕРИОД</span>
+    </footer>
+  </div>
+
+  <div class="toast-region" id="toastRegion" aria-live="assertive"></div>
+
+  <dialog class="confirm-dialog" id="confirmDialog" aria-labelledby="confirmTitle">
+    <div class="dialog-accent"></div>
+    <div class="dialog-header">
+      <div><div class="section-kicker">ФИНАЛЬНАЯ ПРОВЕРКА</div><h2 id="confirmTitle">Подтвердить одну новую запись</h2></div>
+      <button class="dialog-close" id="dialogCloseButton" type="button" aria-label="Отменить и закрыть">×</button>
+    </div>
+    <p class="dialog-copy" id="confirmDialogCopy">Форма уже заполнена, но <strong>не сохранена</strong>. Проверьте вкладку противоположной системы и данные ниже.</p>
+    <div class="confirm-record" id="confirmRecord"></div>
+    <div class="confirm-warning" id="confirmWarning">После подтверждения мост повторно сверит форму и выполнит не более одного нажатия «Сохранить».</div>
+    <label class="confirm-label" for="confirmInput">Для подтверждения введите точно: <code id="confirmPhrase">СОХРАНИТЬ ОДНУ ЗАПИСЬ</code></label>
+    <input class="confirm-input" id="confirmInput" type="text" autocomplete="off" spellcheck="false" placeholder="СОХРАНИТЬ ОДНУ ЗАПИСЬ">
+    <p class="confirm-error hidden" id="confirmError" role="alert"></p>
+    <div class="dialog-actions">
+      <button class="button button-secondary" id="dialogCancelButton" type="button">Отменить без сохранения</button>
+      <button class="button button-primary" id="dialogConfirmButton" type="button" disabled>Подтвердить и сохранить</button>
+    </div>
+  </dialog>
+
+  <dialog class="confirm-dialog" id="batchDialog" aria-labelledby="batchTitle">
+    <div class="dialog-accent"></div>
+    <div class="dialog-header">
+      <div><div class="section-kicker">ПАКЕТНОЕ СОЗДАНИЕ · ТОЛЬКО НОВЫЕ</div><h2 id="batchTitle">Добавить всё</h2></div>
+      <button class="dialog-close" id="batchCloseButton" type="button" aria-label="Закрыть без переноса">×</button>
+    </div>
+    <p class="dialog-copy" id="batchDialogCopy">Будут последовательно перенесены только доступные записи, не отмеченные «Не переносить».</p>
+    <div class="confirm-record" id="batchRecord"></div>
+    <div class="confirm-warning">Каждая запись получит не более одного Save и отдельный read-back. После ошибки остаток пакета не запускается. Существующие записи не изменяются, не отменяются и не удаляются.</div>
+    <label class="confirm-label" for="batchConfirmInput">Для подтверждения введите точно: <code>ДОБАВИТЬ ВСЁ</code></label>
+    <input class="confirm-input" id="batchConfirmInput" type="text" autocomplete="off" spellcheck="false" placeholder="ДОБАВИТЬ ВСЁ">
+    <p class="confirm-error hidden" id="batchConfirmError" role="alert"></p>
+    <div class="dialog-actions">
+      <button class="button button-secondary" id="batchCancelButton" type="button">Отмена</button>
+      <button class="button button-primary" id="batchConfirmButton" type="button" disabled>Подтвердить «Добавить всё»</button>
+    </div>
+  </dialog>
+</body>
+</html>

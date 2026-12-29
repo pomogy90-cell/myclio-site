@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="ru" data-local-klio>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#efe8dc">
+<title>MYCLIO · изолированный тест моста</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/manage/manage.css">
+<link rel="stylesheet" href="/comms/comms.css">
+<link rel="stylesheet" href="/app/profile.css">
+<style>
+html,body{margin:0;padding:0;background:#efe8dc}
+.staging-banner{box-sizing:border-box;width:100%;padding:10px 16px;background:#5b1f2d;color:#fff8ed;font:600 14px/1.45 Arial,sans-serif;text-align:center;letter-spacing:.01em}
+.staging-banner strong{color:#fff8ed}
+#klioManage{border-radius:0;min-height:calc(100vh - 41px);min-height:calc(100dvh - 41px)}
+</style>
+<script>
+window.__myclioStagingErrors=[];
+window.addEventListener('error',function(e){
+  var target=e.target&&e.target.tagName?e.target.tagName+':'+(e.target.src||e.target.href||''):'';
+  window.__myclioStagingErrors.push({type:target?'resource':'script',message:String(e.message||target||'unknown').slice(0,500)});
+},true);
+window.addEventListener('unhandledrejection',function(e){
+  window.__myclioStagingErrors.push({type:'promise',message:String(e.reason&&e.reason.message||e.reason||'unknown').slice(0,500)});
+});
+</script>
+</head>
+<body>
+<div class="staging-banner"><strong>ИЗОЛИРОВАННЫЙ ТЕСТ</strong> · это не рабочая MYCLIO · уведомления, почта, Google Calendar и внешние интеграции отключены</div>
+<div id="klioManage" data-token="__STAGING_TOKEN__" data-api="/api/manage.php" data-content="/api/content.json"></div>
+<link rel="stylesheet" href="/manage/finance.css">
+<script defer src="/comms/comms.js"></script>
+<script src="/app/photo.js"></script>
+<script src="/manage/finance.js"></script>
+<script src="/manage/manage.js"></script>
+<script>
+/* В self-test атрибут намеренно удалён после штатной инициализации: мост обязан работать без него. */
+document.getElementById('klioManage').removeAttribute('data-token');
+</script>
+</body>
+</html>

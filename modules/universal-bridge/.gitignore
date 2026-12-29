@@ -1,0 +1,25 @@
+# Build products and local runtime data
+bin/
+obj/
+publish*/
+*.exe
+*.dll
+*.pdb
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+.env.*
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+*.log
+panel-runtime.json
+panel-transfer-decisions.json
+panel-mapping.json
+*chrome-profile*/
+*chromium-profile*/
+evidence/
+screenshots/

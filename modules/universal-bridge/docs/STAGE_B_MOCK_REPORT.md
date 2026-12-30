@@ -1,0 +1,14 @@
+# Stage B — SQLite + in-memory MOCK milestone
+
+2026-12-30. Parent: 05ec3438ee20c3a2d2e3efbd3ad19aaa0fb7ca70. Scope: synthetic-only, no internet, no production access. Stage A review and .NET POC re-run remain open; this independent scaffold proceeds in parallel without claiming stage A or B complete.
+
+## Test evidence
+
+Python 3.12.16; command from module root: `python -m unittest discover -s tests -p 'test_*.py' -v`. 41 tests passed (12 draft contract, 19 SQLite, 10 mock worker); exit 0. No external writes. Previously downloaded 50 original source files are unmodified. .NET SDK 8.0.428 official package found on Microsoft site; binary download rejected by environment security policy. Original .NET test suite remains NOT_RUN; no workaround attempted.
+
+SQLite: versioned migration, atomic event/delivery deduplication, conflicting event ID/revision rejection, strict tenant scope, one active lease per tenant, fencing expired tokens, bounded pre-send retry, send-intent recovery to UNKNOWN, read-back confirmation, mapping uniqueness/history, audit sans payload, persistent pause, daily create cap. Post-intent uncertainty is conservative: quota consumed even if no create observed, no blind retry and unresolved tenant quarantine. Lead without slot is retained WAITING_DETAILS. Test adapter is in memory only; SQLite persists jobs, links and audit, not the mock target. Worker supports mock two-way create, update and cancel with revision preflight, echo suppression, candidate ambiguity, explicit read-back, known-field comparison, source revision supersession, target mutation guard, and post-save lost-response recovery. Synthetic shared IDs are not a real cross-CRM catalog.
+
+Limitations: tenant-wide concurrency is intentional conservative isolation; no actual browser UI, pagination/checkpoints, real MYCLIO gateway, role auth, operator resolution flow, requeue of blocked jobs, notification policy or deployment. Mapping stores canonical hash rather than full base document; no general independent-field merge; links fixed to MYCLIO/DIKIDI pending universal registry design. The worker trusts only in-process synthetic adapter observations, does not claim externally authenticated read-back. The draft schemas still require review; no Q01–Q42 criterion promoted to full end-to-end PASS on these unit tests. No real records, credentials, UI or secrets used.
+
+Provisional evidence score (TZ rubric): architecture/contracts 6/10; durable queue/recovery 12/20; two-way operations 7/20; mapping/echo/reconciliation 6/20; mock/modes/security 4/15; tests/reproducibility/package 8/15 = 43/100. Separate LIVE / PRODUCTION NOT_RUN. Next: permitted SDK transfer, formal gateway review, persistent mock target with browser UI and browser tests, generalized mapping and role/mode/notification policies. Do not merge before acceptance.
+

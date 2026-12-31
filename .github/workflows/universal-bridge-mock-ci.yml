@@ -41,7 +41,6 @@ jobs:
     timeout-minutes: 45
     env:
       PLAYWRIGHT_BROWSERS_PATH: /opt/ms-playwright
-      MYCLIO_TEST_EVIDENCE_DIR: ${{ runner.temp }}/bridge-v73-evidence
     steps:
       - uses: actions/checkout@v4
         with:
@@ -74,6 +73,7 @@ jobs:
           grep -F 'ROLLING_V73_SYNTHETIC_ALL_ASSERTIONS_PASS' "$RUNNER_TEMP/bridge-v73-unit.log"
       - name: Original local browser harnesses
         run: |
+          export MYCLIO_TEST_EVIDENCE_DIR="$RUNNER_TEMP/bridge-v73-evidence"
           mkdir -p "$MYCLIO_TEST_EVIDENCE_DIR"
           python tests/run_production22_integration.py
           python tests/run_inbound_integration.py

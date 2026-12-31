@@ -1,0 +1,90 @@
+name: Universal Bridge synthetic acceptance
+on:
+  push:
+    branches:
+      - bridge/next
+    paths:
+      - modules/universal-bridge/**
+      - .github/workflows/universal-bridge-mock-ci.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: universal-bridge-mock-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: modules/universal-bridge
+
+jobs:
+  python-mock:
+    if: github.repository == 'pomogy90-cell/myclio-site' && github.ref == 'refs/heads/bridge/next'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-mock.txt
+      - run: python -m playwright install --with-deps chromium
+      - name: Run every Python fixture test, including Chromium
+        run: python -m unittest discover -s tests -p 'test_*.py' -v
+
+  legacy-v73:
+    if: github.repository == 'pomogy90-cell/myclio-site' && github.ref == 'refs/heads/bridge/next'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /opt/ms-playwright
+      MYCLIO_TEST_EVIDENCE_DIR: ${{ runner.temp }}/bridge-v73-evidence
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.428'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r tests/requirements.txt
+      - name: Install Chromium in the documented harness path
+        run: |
+          sudo mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
+          sudo chown "$(id -u):$(id -g)" "$PLAYWRIGHT_BROWSERS_PATH"
+          python -m playwright install --with-deps chromium
+      - name: Restore and build the original POC
+        run: |
+          dotnet restore src/SafeInbound.csproj
+          dotnet build src/SafeInbound.csproj -c Release --no-restore
+          sha256sum src/{bin,obj}/Release/net8.0/MYCLIO-DIKIDI-TwoTab.dll
+          cmp src/{bin,obj}/Release/net8.0/MYCLIO-DIKIDI-TwoTab.dll
+      - name: Original V7.3 synthetic assertions
+        env:
+          MYCLIO_BRIDGE_MODE: ROLLING_UNIT_TEST
+          MYCLIO_POC_ALLOW_LOOPBACK: '1'
+        run: |
+          set -o pipefail
+          dotnet src/bin/Release/net8.0/MYCLIO-DIKIDI-TwoTab.dll | tee "$RUNNER_TEMP/bridge-v73-unit.log"
+          grep -F 'ROLLING_V73_SYNTHETIC_ALL_ASSERTIONS_PASS' "$RUNNER_TEMP/bridge-v73-unit.log"
+      - name: Original local browser harnesses
+        run: |
+          mkdir -p "$MYCLIO_TEST_EVIDENCE_DIR"
+          python tests/run_production22_integration.py
+          python tests/run_inbound_integration.py
+          python tests/run_panel_integration.py
+      - name: Preserve synthetic test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v73-synthetic-evidence
+          path: |
+            ${{ runner.temp }}/bridge-v73-evidence
+            ${{ runner.temp }}/bridge-v73-unit.log
+          if-no-files-found: warn
+          retention-days: 7

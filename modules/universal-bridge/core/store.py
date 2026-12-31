@@ -140,33 +140,48 @@ class Store:
 
     def enqueue(self, event):
         validate(event)
+        with self.tx() as c:
+            return self._enqueue_validated(c, event)
+
+    def enqueue_batch(self, tenant, events):
+        """Atomically ingest one complete synthetic observation; no partial queue."""
+        tenant_id(tenant)
+        if not isinstance(events, (list, tuple)) or len(events) > 2000:
+            raise StoreError("INVALID_BATCH")
+        for event in events:
+            validate(event)
+            if event["tenant_id"] != tenant:
+                raise StoreError("BATCH_SCOPE")
+        with self.tx() as c:
+            return [self._enqueue_validated(c, event) for event in events]
+
+    def _enqueue_validated(self, c, event):
         tenant, origin = event["tenant_id"], event["origin"]
         # Event metadata can differ across observations. Idempotency uses immutable content/version.
         identity = [tenant,origin,event["entity_type"],event["source_entity_id"],
                     event["source_revision"],event["operation"]]
         idem, content_hash = digest(identity), digest([identity,event["record"]])
         event_hash = digest(event)
-        with self.tx() as c:
-            replay = c.execute("SELECT * FROM deliveries WHERE tenant=? AND origin=? AND event_id=?",
-                               (tenant,origin,event["event_id"])).fetchone()
-            if replay:
-                if replay["event_hash"] != event_hash:
-                    raise StoreError("EVENT_ID_REUSE")
-                return replay["job_id"]
-            row = c.execute("SELECT * FROM jobs WHERE tenant=? AND idem=?",(tenant,idem)).fetchone()
-            if row:
-                if row["payload_hash"] != content_hash:
-                    raise StoreError("REVISION_REUSE")
-                job = row["id"]
-            else:
-                state = "WAITING_DETAILS" if event["entity_type"] == "lead" else "READY"
-                job = c.execute("INSERT INTO jobs(tenant,origin,entity,revision,operation,idem,payload,payload_hash,state,available) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                        (tenant,origin,event["source_entity_id"],event["source_revision"],event["operation"],
-                         idem,canonical(event),content_hash,state,self.clock())).lastrowid
-                self._audit(c,tenant,job,state)
-            c.execute("INSERT INTO deliveries VALUES (?,?,?,?,?)",
-                      (tenant,origin,event["event_id"],event_hash,job))
-            return job
+        replay = c.execute("SELECT * FROM deliveries WHERE tenant=? AND origin=? AND event_id=?",
+                           (tenant,origin,event["event_id"])).fetchone()
+        if replay:
+            if replay["event_hash"] != event_hash:
+                raise StoreError("EVENT_ID_REUSE")
+            return replay["job_id"]
+        row = c.execute("SELECT * FROM jobs WHERE tenant=? AND idem=?",(tenant,idem)).fetchone()
+        if row:
+            if row["payload_hash"] != content_hash:
+                raise StoreError("REVISION_REUSE")
+            job = row["id"]
+        else:
+            state = "WAITING_DETAILS" if event["entity_type"] == "lead" else "READY"
+            job = c.execute("INSERT INTO jobs(tenant,origin,entity,revision,operation,idem,payload,payload_hash,state,available) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (tenant,origin,event["source_entity_id"],event["source_revision"],event["operation"],
+                     idem,canonical(event),content_hash,state,self.clock())).lastrowid
+            self._audit(c,tenant,job,state)
+        c.execute("INSERT INTO deliveries VALUES (?,?,?,?,?)",
+                  (tenant,origin,event["event_id"],event_hash,job))
+        return job
 
     def _recover(self, c, tenant):
         now = self.clock()

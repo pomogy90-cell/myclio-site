@@ -1,0 +1,22 @@
+# Universal Bridge — production release gate / 2027-01-02
+
+**Decision: NO-GO for LIVE.** No production endpoints, business records, notifications, or existing integrations were altered. This is a synthetic-only rehearsal; it does not authorize or implement a production write.
+
+## Evidence since stage D
+
+- `core/preflight.py` (commit 3251344c66aeed4e38dcad7180b2d1a2898782f6): pure zero-write planner, validates complete same-tenant snapshots and a one-to-one catalog, identifies known links, possible duplicates, staff/client/resource collisions, and unknown references. Creates only proposals, not jobs; changes and cancellations require review. Input fingerprints bind actual snapshots and catalog revision/content. Pilot preview limits: one direction, one calendar window of at most 24 hours, at most ten proposals. The preview quota is advisory and not a reservation.
+- `tests/test_preflight.py` (commit 1748c7331dbf30db9128a7be8bff7986711b3247): 16 new synthetic tests passed locally, 76 total non-browser tests passed locally. The previous CI run 52978270869 passed 70 Python tests (including browser) and .NET 7.3 legacy build. The current full 86-case CI result must be verified separately.
+- Static audit of existing PHP sources in `bridge/next`: `api/dikidi-sync.php` identifies itself as read-only diagnostic; `api/dikidi-hook.php` receives records and has create/update and deduplication code against `data/bookings.json`; `api/gcal-sync.php` invokes the sync library; `api/gcal-lib.php` reads/writes the same bookings file and a mapping. These are potential competing writers. Source presence is not evidence that these jobs run in production, nor that their production configuration is known. No live endpoints were called.
+
+## Prerequisites and release order
+
+1. Confirm written permission for DIKIDI automation, the specific test account, tenant, operations and date range. Inspect authorized isolated UI with stable IDs, readback, pagination and session behavior; no private endpoint guessing. Verify a separate staging CRM gateway contract with TLS, RBAC, limited scopes, cursor, revision, idempotency, echo suppression and no real customer data in logs.
+2. Agree authoritative catalog of service, specialist and resource IDs (including the two solaria separately) and identity mapping. Reject fuzzy or missing references. Production catalog and durable operator approval are not implemented by the preview.
+3. Inventory the deployed old webhook/Google sync, actual cron configuration and identity map with the managing chat. Define a single writer per operation/direction; prove duplicate suppression and no loops on staging. No disabling/migrating any existing channel without change approval.
+4. Implement approved live-specific adapters in a separate branch after authorized test inspection; confirm read-only coverage before enabling any write. Provide a real execution gate bound to reviewed snapshot fingerprints, durable quota and audit, permission expiry, read-back and conflict protection. Never execute a preview as authorization.
+5. Exercise outage, retry, stale preview, duplicate, conflict, partial failure, expired session, unknown outcome, reconciliation and stop/restart on isolated staging infrastructure. Verify operator monitoring, alert routing, notification policy (default no customer notifications), encrypted credential delivery, backups and restoration; prepare deployment and rollback runbook. Check Windows acceptance if target environment requires it.
+6. Obtain managing-chat acceptance of the staging results and explicit business approval for production pilot. Start with read-only reconciliation of approved range and then separately approve a single record, one direction, create-only, manual verification in both systems. Expand only after successful readback, to at most ten/day as an initial conservative proposal, not an agreed operational limit. No automatic changes/deletions/cancellations. Stop on any unknown outcome, mismatch, duplicate or unapproved notification. Rollback means stop dispatch, preserve audit and reconcile manually; no bulk delete. Obtain separate approval for subsequent directions and wider rollout.
+
+## Gate status
+
+Synthetic preflight: implemented/tested. Live account authorization, real adapter and gateway, verified staging E2E, production channel arbitration, deployed worker and pilot acceptance: open. Production readiness cannot be inferred from CI alone.

@@ -431,7 +431,7 @@ internal static partial class ProductionBridge
             {
                 await using var cdp = new CdpClient(new Uri(myclio.Socket));
                 await cdp.ConnectAsync();
-                var state = await cdp.EvaluateAsync("(() => ({ready:!!document.querySelector('#mngNew'),text:document.body.innerText||''}))()");
+                var state = await cdp.EvaluateAsync("(() => ({ready:document.readyState!=='loading'&&!!document.body&&!!document.querySelector('#mngNew'),text:document.body?.innerText||''}))()");
                 diagnostic = Program.GetString(state, "text");
                 if (diagnostic.Length > 500) diagnostic = diagnostic[..500];
                 if (Program.GetBoolean(state, "ready"))

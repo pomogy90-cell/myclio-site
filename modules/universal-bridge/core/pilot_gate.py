@@ -2,7 +2,7 @@
 
 Trusted local caller supplies freshly collected complete snapshots and Principal.
 Approval binds a *specific* preview and subset; no authorization for LIVE.
-The existing mock worker supports shared fixture IDs only; reject other catalogs.
+Shared fixture IDs are the default; a pinned mapped synthetic worker can translate IDs.
 """
 from datetime import datetime
 import json
@@ -14,11 +14,15 @@ from core.store import MOSCOW, Store, StoreError, canonical, safe_id
 
 
 class PilotGate:
-    def __init__(self, store):
+    def __init__(self, store, *, reference_catalog=None):
         if type(store) is not Store:
             raise StoreError("MOCK_STORE_ONLY")
-        self.store = store
+        from core.mapped_sync import ReferenceCatalog
+        if reference_catalog is not None and type(reference_catalog) is not ReferenceCatalog:
+            raise StoreError("CATALOG_SCOPE")
+        self.store, self.reference_catalog = store, reference_catalog
         with store.tx() as c:
+            self._assert_binding(c)
             c.execute("""CREATE TABLE IF NOT EXISTS pilot_approvals(
                 tenant TEXT NOT NULL, approval_id TEXT NOT NULL, operator TEXT NOT NULL,
                 fingerprint TEXT NOT NULL, direction TEXT NOT NULL, selection TEXT NOT NULL,
@@ -28,13 +32,23 @@ class PilotGate:
                 tenant TEXT NOT NULL, day TEXT NOT NULL, used INTEGER NOT NULL CHECK(used BETWEEN 1 AND 10),
                 PRIMARY KEY(tenant,day))""")
 
-    @staticmethod
-    def _plan(tenant, catalog, myclio, dikidi, direction, links, limit, used):
+    def _assert_binding(self, c):
+        mapped = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mapped_catalog'").fetchone()
+        binding = c.execute("SELECT tenant,fingerprint FROM mapped_catalog WHERE guard=1").fetchone() if mapped else None
+        ref = self.reference_catalog
+        expected = (ref.tenant, ref.fingerprint) if ref else None
+        if (tuple(binding) if binding else None) != expected:
+            raise StoreError("PILOT_CATALOG_BINDING")
+
+    def _plan(self, tenant, catalog, myclio, dikidi, direction, links, limit, used):
         if type(catalog) is not Catalog:
             raise StoreError("CATALOG_SCOPE")
         # Store/MockWorker currently compare shared reference IDs. Do not silently
         # put translated production-like IDs into a worker that cannot handle them.
-        if any(value != normalized for (kind, value), normalized in catalog._map["dikidi"].items()):
+        if self.reference_catalog is not None:
+            if (tenant != self.reference_catalog.tenant or catalog.fingerprint() != self.reference_catalog.fingerprint):
+                raise StoreError("PILOT_CATALOG_BINDING")
+        elif any(value != normalized for (kind, value), normalized in catalog._map["dikidi"].items()):
             raise StoreError("WORKER_CATALOG_TRANSLATION_UNAVAILABLE")
         return preview(tenant, catalog, myclio, dikidi, direction=direction,
                        links=links, limit=limit, used=used)
@@ -62,6 +76,7 @@ class PilotGate:
         ids = self._selection(plan, selection)
         approval = uuid.uuid4().hex
         with self.store.tx() as c:
+            self._assert_binding(c)
             if self.store._paused(c, tenant):
                 raise StoreError("PAUSED")
             c.execute("INSERT INTO pilot_approvals VALUES (?,?,?,?,?,?,?,'APPROVED',NULL)",
@@ -76,6 +91,7 @@ class PilotGate:
         Operations._authorize(principal, tenant, write=True)
         safe_id(approval)
         with self.store.tx() as c:
+            self._assert_binding(c)
             row = c.execute("SELECT * FROM pilot_approvals WHERE tenant=? AND approval_id=?",
                             (tenant, approval)).fetchone()
             if not row or row["operator"] != principal.operator_id:
@@ -117,7 +133,8 @@ class PilotGate:
                 if c.execute(f"SELECT 1 FROM links WHERE tenant=? AND {field}=?",
                              (tenant, ident)).fetchone():
                     raise StoreError("PILOT_ENTITY_ALREADY_LINKED")
-                jobs.append(self.store._enqueue_validated(c, event))
+                normalized = self.reference_catalog.normalize(event) if self.reference_catalog else event
+                jobs.append(self.store._enqueue_validated(c, normalized))
             c.execute("""INSERT INTO pilot_reservations VALUES (?,?,?)
                          ON CONFLICT(tenant,day) DO UPDATE SET used=used+excluded.used""",
                       (tenant, day, len(ids)))
